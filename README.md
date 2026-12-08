@@ -291,7 +291,7 @@ mellea-skills compile <Your-local-path>/skills/weather/spec.md --backend bob
 # Explicit backend selection as pi
 mellea-skills compile <Your-local-path>/skills/weather/spec.md --backend pi
 
-# --provider is pi-only and defaults to 'anthropic' when omitted
+# --provider is pi-only; when omitted, pi's defaultProvider (settings.json) is used
 mellea-skills compile <Your-local-path>/skills/weather/spec.md --backend pi --provider ollama --model llama3
 
 # Uses 'claude' by default
@@ -531,7 +531,7 @@ Each example includes the original `spec.md` (or `SKILL.md`), generated pipeline
 
 ## Skills
 
-The [`skills/`](skills/) directory contains 16 skill specifications drawn from multiple sources (Sentry, Anthropic, community contributions, and IBM Research). Four of these ship as pre-compiled examples (see above); the rest can be compiled locally via `mellea-skills compile skills/<name>/spec.md`.
+The [`skills/`](skills/) directory contains skill specifications drawn from multiple sources (Sentry, Anthropic, community contributions, and IBM Research). Four of these ship as pre-compiled examples (see above); the rest can be compiled locally via `mellea-skills compile skills/<name>/spec.md`.
 
 Skills are classified into three tiers by what's needed to run a fixture against the compiled package:
 

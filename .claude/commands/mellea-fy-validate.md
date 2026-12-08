@@ -2,7 +2,7 @@
 
 **Version**: 4.4.0 (2026-11-18) | **Prereq**: Steps 3–6 complete | **Produces**: `intermediate/step_7_report.json`
 
-Step 7 is the workflow's final gate. Nineteen lints in three tiers. No LLM invocations. No mutation of the generated package. Outcome is binary overall — pass or halt.
+Step 7 is the workflow's final gate. Lints are organised in three tiers. No LLM invocations. No mutation of the generated package. Outcome is binary overall — pass or halt.
 
 Run as: `melleafy lint <package_path>` (standalone), or automatically at the end of `melleafy run`.
 
@@ -24,9 +24,9 @@ If this lint fails, Step 7 halts. Tier 2 and Tier 3 don't run. The failure repor
 
 ### Tier 2 — Structural lints (collect all, halt before Tier 3)
 
-**Run all 16 lints in parallel.** Each lint is independent and can be executed concurrently. Dispatch all 16 lint operations simultaneously in a single turn (not sequentially, one per turn). All tier-2 lints run to completion even if one fails; results are collected then the tier verdict is determined.
+**Run all Tier 2 lints in parallel.** Each lint is independent and can be executed concurrently. Dispatch all Tier 2 lint operations simultaneously in a single turn (not sequentially, one per turn). All tier-2 lints run to completion even if one fails; results are collected then the tier verdict is determined.
 
-Do not wait for one lint to finish before starting the next — issue all 16 lint checks at once using available parallelism.
+Do not wait for one lint to finish before starting the next — issue all Tier 2 lint checks at once using available parallelism.
 
 **`cross-reference`**: every `element_mapping.json` target symbol exists in the generated package; every external call in `pipeline.py` / `tools.py` has a corresponding `dependency_plan.json` entry. Sub-checks:
 
@@ -86,7 +86,7 @@ For `mellea.stdlib.*` calls to functions **not** in the table above: if `interme
 
 **`bundled-asset-path-resolution`** (Rule OUT-6, Rule 2.5-2): every reference in the generated package to a path under `scripts/`, `references/`, or `assets/` must be resolved package-relatively via `Path(__file__).parent / ...`. Any code that joins a function-argument path (typically `repo_root`) — or any expression other than `Path(__file__).parent` — with one of those subdirectory names is a hard failure. Detection: parse all `.py` files in `<package_name>/` with `ast`; find `BinOp(left=…, op=Div)` chains and `Call(func=Path)` expressions whose right-hand side begins with a string literal `"scripts/…"`, `"references/…"`, or `"assets/…"` (or the bare component `"scripts"`, `"references"`, `"assets"` followed by another `/` join); for each, resolve the leftmost expression of the join. If it is anything other than `Call(func=Attribute(value=Name("__file__"))…)` rooted at `Path(__file__).parent`, fail with the precise message: _"Bundled asset path '<…>' is resolved via '<expr>'. Bundled assets at `<package_name>/<dir>/` MUST be resolved via `Path(__file__).parent / "<dir>/<file>"` (Rule OUT-6 in `mellea-fy.md`, Rule 2.5-2 in `mellea-fy-deps.md`). Common error: `Path(repo_root) / 'scripts/...'` — must be `Path(__file__).parent / 'scripts' / ...`."_ Scope: generated `.py` files only; the path components are matched against the literal directory names declared in Rule OUT-6.
 
-**`fixtures-loader-contract`** (R16, Rule 4-1): `<package_name>/fixtures/__init__.py` must export a module-level `ALL_FIXTURES` (or `FIXTURES`) list. Detection: AST-parse `fixtures/__init__.py`; require at least one module-level `Assign` (or `AnnAssign`) whose target name is `ALL_FIXTURES` or `FIXTURES`. Hard failure with a message naming both expected attribute names and pointing at `mellea-fy-fixtures.md` for the contract. This is a defence in depth — under the `fixtures_writer.py` architecture (Step 4), violations should be unreachable; the lint exists to catch hand-edited `fixtures/` directories or any future code path that bypasses the writer.
+**`fixtures-loader-contract`** (R16, Rule 4-1): `<package_name>/fixtures/__init__.py` must export a module-level `ALL_FIXTURES` (or `FIXTURES`) list. Detection: AST-parse `fixtures/__init__.py`; require at least one module-level `Assign` (or `AnnAssign`) whose target name is `ALL_FIXTURES` or `FIXTURES`. Hard failure with a message naming both expected attribute names and pointing at `mellea-fy-fixtures.md` for the contract. This is a defence in depth — because the compiler renders `fixtures/` (Step 4), violations should be unreachable; the lint exists to catch hand-edited `fixtures/` directories or any future code path that bypasses the compiler's rendering.
 
 **`runtime-defaults-bound`** (C8 invariant): `<package_name>/config.py` `BACKEND` and `MODEL_ID` values must match the directive recorded at `<package_name>/intermediate/runtime_directive.json`. The compile pipeline writes the directive pre-mellea-fy from `.claude/data/runtime_defaults.json` (or CLI overrides) and injects the same values into the LLM's system prompt; this lint verifies the LLM honoured the instruction. Detection: AST-parse `config.py`; find module-level `Assign` or `AnnAssign` to `BACKEND` and `MODEL_ID` with `Constant` values; compare against the directive. Hard failure on mismatch with a message naming actual vs expected and pointing at `.claude/data/runtime_defaults.json` for the fix. Skipped when the directive file is absent (e.g. package compiled with an older pipeline that did not write the directive).
 
@@ -220,4 +220,4 @@ Detection of "backend unreachable" vs "fixture genuinely failed":
 - Authentication errors (401/403 from a remote API) → **skipped** with a more specific message: _"backend unreachable: authentication failed (check API key or env vars)"_
 - Any other exception (TypeError, ValueError, AssertionError, schema validation errors, `mellea` exceptions) → **failed**
 
-The `--run` mode is invoked automatically at the end of the `compile` command — a green compile output now means _the package compiled, passed all 16 static lints, and successfully executed at least one fixture_. The `compile` command exits 0 on a `skipped` verdict (matching the local-CI convention) so users without an LLM backend can still get a passing compile, but the skip warning is printed loudly.
+The `--run` mode is invoked automatically at the end of the `compile` command — a green compile output now means _the package compiled, passed all static lints, and successfully executed at least one fixture_. The `compile` command exits 0 on a `skipped` verdict (matching the local-CI convention) so users without an LLM backend can still get a passing compile, but the skip warning is printed loudly.
