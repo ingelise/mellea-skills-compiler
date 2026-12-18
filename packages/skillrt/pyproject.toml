@@ -1,0 +1,29 @@
+[build-system]
+requires = ["pdm-backend"]
+build-backend = "pdm.backend"
+
+[project]
+name = "skillrt"
+description = "A small runtime for compiled skills: Mellea-compatible call shapes, a hook bus, and no mellea dependency"
+dynamic = ["version"]
+readme = "README.md"
+requires-python = ">=3.11, <3.14.4"
+license = {text = "Apache-2.0"}
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+]
+dependencies = [
+    "pydantic>=2",
+    "httpx",
+    "jinja2",
+]
+
+[tool.pdm.version]
+source = "file"
+path = "src/skillrt/__init__.py"
+
+[tool.pdm.build]
+package-dir = "src"
+includes = ["src/skillrt"]

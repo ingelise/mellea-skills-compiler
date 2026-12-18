@@ -29,10 +29,10 @@ from __future__ import annotations
 # silently jump.
 MELLEA_PIN = "mellea[hooks]>=0.9.0,<0.10"
 
-# skillrt version range that compiled skills target. skillrt currently ships inside this
-# repository (``src/skillrt``); exported packages can only depend on it once it is published
-# as its own distribution. The range tracks ``skillrt.__version__`` (checked by
-# ``tests/mellea_skills_compiler/test_pin_consistency.py``).
+# skillrt version range that compiled skills and exported bundles depend on. skillrt is its own
+# distribution, built from ``packages/skillrt`` in this repository. Until it is published to an
+# index, install it from that directory before installing this package. The range tracks
+# ``skillrt.__version__`` (checked by ``tests/mellea_skills_compiler/test_pin_consistency.py``).
 SKILLRT_PIN = "skillrt>=0.1.0,<0.2"
 
 

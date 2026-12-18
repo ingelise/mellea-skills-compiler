@@ -40,7 +40,15 @@ class CompileMetadata:
             "environment": {
                 "platform": f"{platform.system().lower()}-{platform.machine().lower()}",
                 "python": sys.version.split()[0],
-                "mellea": _get_mellea_version(),
+                # Only the runtimes that are installed: mellea is an optional extra.
+                **{
+                    name: version
+                    for name, version in (
+                        ("mellea", _get_version("mellea")),
+                        ("skillrt", _get_version("skillrt")),
+                    )
+                    if version is not None
+                },
             },
             "git": _git_info(),
         }
@@ -141,8 +149,16 @@ def _get_backend_version(backend: str) -> Optional[str]:
         return None
 
 
-def _get_mellea_version():
+def _get_version(distribution: str):
+    """Installed version of ``distribution``, or None when it is not installed."""
     try:
-        return importlib.metadata.version("mellea")
+        return importlib.metadata.version(distribution)
     except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _get_mellea_version():
+    version = _get_version("mellea")
+    if version is None:
         raise RuntimeError("mellea package not installed.")
+    return version

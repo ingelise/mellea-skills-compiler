@@ -123,3 +123,17 @@ def test_skillrt_pin_matches_pyproject_runtime_dependencies():
     from mellea_skills_compiler.constants import SKILLRT_PIN
 
     assert skillrt.__version__ in Requirement(SKILLRT_PIN).specifier
+
+
+def test_pyproject_carries_the_skillrt_pin_and_ships_it_separately():
+    import tomllib
+
+    from mellea_skills_compiler.constants import SKILLRT_PIN
+
+    text = (REPO_ROOT / "pyproject.toml").read_text()
+    assert f'"{SKILLRT_PIN}"' in text
+    # skillrt is its own distribution: the compiler wheel must not also ship it.
+    assert not (REPO_ROOT / "src" / "skillrt").exists()
+    standalone = tomllib.loads((REPO_ROOT / "packages" / "skillrt" / "pyproject.toml").read_text())
+    assert standalone["project"]["name"] == "skillrt"
+    assert not [d for d in standalone["project"]["dependencies"] if "mellea" in d.lower()]

@@ -160,6 +160,16 @@ class BOBBackend:
             ... else:
             ...     print(f"Compilation failed: {result.error_message}")
         """
+        if context.runtime != "mellea":
+            # Bob reads its own copy of the prompts and gets no runtime directive.
+            return CompilationResult(
+                success=False,
+                package_dir=context.package_dir,
+                error_message=(
+                    f"The Bob backend can only compile for the mellea runtime, not "
+                    f"{context.runtime!r}. Use --backend claude or --backend pi."
+                ),
+            )
         process = None
         try:
             console.print(

@@ -30,6 +30,7 @@ def copy(skill: str, dest: Path) -> Path:
 
 @pytest.mark.parametrize("skill", list(SKILLS))
 def test_lint_verdicts_match_after_rewriting_imports(skill, tmp_path):
+    pytest.importorskip("mellea", reason="the Mellea-pack baseline imports the original package")
     original = copy(skill, tmp_path / "a")
     rewritten = copy(skill, tmp_path / "b")
     rewrite_imports(rewritten)

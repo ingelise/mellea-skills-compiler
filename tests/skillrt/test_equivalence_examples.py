@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("mellea", reason="compares against the Mellea runtime")
+
 from mellea_skills_compiler.certification import pipeline
 from mellea_skills_compiler.enums import GuardianMode, Runtime
 from unittest.mock import AsyncMock, patch

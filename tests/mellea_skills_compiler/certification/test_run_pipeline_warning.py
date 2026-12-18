@@ -3,7 +3,7 @@
 from unittest.mock import patch
 
 from mellea_skills_compiler.certification import pipeline
-from mellea_skills_compiler.enums import GuardianMode
+from mellea_skills_compiler.enums import GuardianMode, Runtime
 
 
 def test_missing_manifest_warning_names_certify_without_cli_prefix(tmp_path):
@@ -15,7 +15,8 @@ def test_missing_manifest_warning_names_certify_without_cli_prefix(tmp_path):
         # Stop right after the manifest check; the pipeline itself is out of scope.
         patch.object(pipeline, "load_skill_pipeline", side_effect=RuntimeError("stop")),
     ):
-        pipeline.run_pipeline(skill_dir, GuardianMode.AUDIT, input="x")
+        # The warning is runtime independent; skillrt needs no extra install.
+        pipeline.run_pipeline(skill_dir, GuardianMode.AUDIT, input="x", runtime=Runtime.SKILLRT)
 
     warning = console_print.call_args_list[0].args[0]
     assert "certify" in warning

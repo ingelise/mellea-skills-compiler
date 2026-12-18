@@ -300,3 +300,17 @@ def test_compile_defaults_to_mellea(
     mellea_ref.assert_called_once()
     doc_index.assert_called_once()
     assert validate.call_args.kwargs["runtime"] == Runtime.MELLEA
+
+
+def test_bob_backend_refuses_other_runtimes(tmp_path):
+    from mellea_skills_compiler.compile.backend import CompilationContext
+    from mellea_skills_compiler.compile.backends.bob import BOBBackend
+
+    context = CompilationContext(
+        spec_path=tmp_path / "spec.md",
+        package_dir=tmp_path / "demo_mellea",
+        intermediate_dir=tmp_path / "demo_mellea" / "intermediate",
+        runtime="skillrt",
+    )
+    result = BOBBackend().compile(context)
+    assert not result.success and "mellea runtime" in result.error_message

@@ -554,6 +554,7 @@ def test_guardian_enforce_plugin_blocks_on_risk():
     import asyncio
     from unittest.mock import MagicMock
 
+    pytest.importorskip("mellea", reason="exercises Mellea's plugin manager")
     from mellea.plugins import HookType, PluginViolationError, register, unregister
     from mellea.plugins.manager import invoke_hook
 

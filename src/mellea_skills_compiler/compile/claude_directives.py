@@ -105,8 +105,12 @@ _RUNTIME_DIRECTIVE_FILES = {"skillrt": "runtime_skillrt_directive.md"}
 
 def _resolve_data_file(name: str) -> Path:
     """Locate ``.claude/data/<name>`` next to the package, falling back to the CWD."""
-    anchored = Path(__file__).resolve().parents[3] / ".claude" / "data" / name
-    return anchored if anchored.exists() else Path(".claude/data") / name
+    candidates = [
+        Path(__file__).resolve().parents[3] / ".claude" / "data" / name,
+        Path(".claude/data") / name,
+        Path.home() / ".claude" / "data" / name,  # container images copy the data files here
+    ]
+    return next((c for c in candidates if c.exists()), candidates[1])
 
 
 def runtime_overlay(runtime: str) -> str:

@@ -54,6 +54,8 @@ RUN find $HOME/.bob/skills -type f -name "*.md" | while read f; do \
     done
 
 # Install the mellea-skills-compiler package system-wide
+# skillrt is its own distribution (not on an index yet): install it from the repo first.
+RUN pip install --no-cache-dir /mellea-skills-compiler/packages/skillrt
 RUN pip install --no-cache-dir /mellea-skills-compiler
 
 # Set Compatibility YAML path for Mellea 0.9

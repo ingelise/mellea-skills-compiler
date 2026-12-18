@@ -19,6 +19,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+pytest.importorskip("mellea", reason="tests the Mellea plugin adapter")
+
 from mellea_skills_compiler.enums import GovernanceTaxonomy, GuardianScore, HookStage
 from mellea_skills_compiler.models import GuardianVerdict, NexusRisk
 from mellea_skills_compiler.plugins.guardian import (

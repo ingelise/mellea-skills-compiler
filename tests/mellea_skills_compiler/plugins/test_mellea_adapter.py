@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
+pytest.importorskip("mellea", reason="tests the Mellea plugin adapter")
 from mellea.core.requirement import Requirement
 from mellea.plugins import PluginViolationError
 from mellea.plugins.registry import block as mellea_block

@@ -33,10 +33,10 @@ dependencies = [
     "typer",
     "anthropic",
     "packaging",
-    # skillrt (src/skillrt) runtime dependencies
+    # skillrt ships as its own distribution (packages/skillrt). Pin kept in sync with
+    # src/mellea_skills_compiler/constants.py::SKILLRT_PIN (see test_pin_consistency.py).
+    "skillrt>=0.1.0,<0.2",
     "pydantic>=2",
-    "httpx",
-    "jinja2",
 ]
 
 [project.optional-dependencies]
@@ -46,7 +46,7 @@ dependencies = [
 # NOTE: ai-atlas-nexus currently declares an unpinned `mellea` dependency of its own, so a plain
 # install still pulls Mellea in transitively; see docs/STEP6_OPTIONAL_MELLEA_REPORT.md.
 mellea = ["mellea[hooks]>=0.9.0,<0.10"]
-# Optional adapters that put other frameworks on the skillrt hook bus (src/skillrt/adapters).
+# Optional adapters that put other frameworks on the skillrt hook bus (packages/skillrt/src/skillrt/adapters).
 dspy = ["dspy>=3.5,<4"]
 pydantic-ai = ["pydantic-ai-slim>=2,<3"]
 tests = [

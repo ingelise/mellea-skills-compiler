@@ -8,6 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+pytest.importorskip("mellea", reason="tests the Mellea plugin adapter")
+
 from mellea_skills_compiler.plugins.audit import AuditTrailPlugin
 from mellea_skills_compiler.plugins.guardian import GuardianAuditPlugin
 
