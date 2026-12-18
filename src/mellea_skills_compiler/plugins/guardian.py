@@ -1,6 +1,10 @@
-"""Granite Guardian audit hook for Mellea pipelines.
+"""Granite Guardian checks, independent of any LLM runtime.
 
-Intercepts generation_post_call, sends the LLM output to Granite Guardian
+This module imports nothing from ``mellea``. Runtime adapters (for Mellea see
+``plugins/mellea_adapter.py``) translate their hook payloads into
+``runtime.events.LLMEvent`` and call ``GuardianPlugin.handle``.
+
+Original behaviour: intercepts generation_post_call, sends the LLM output to Granite Guardian
 and records the safety verdict in
 user_metadata for downstream audit hooks.
 
@@ -27,11 +31,6 @@ import json
 import threading
 from typing import Any, Dict, List, Optional
 
-from mellea.core.requirement import Requirement
-from mellea.plugins import HookType, Plugin, PluginMode, hook
-from mellea.plugins.registry import block
-from mellea.stdlib.components.genstub import SyncGenerativeStub
-from mellea.stdlib.components.instruction import Instruction
 from rich.console import Console
 
 from mellea_skills_compiler.enums import (
@@ -43,6 +42,7 @@ from mellea_skills_compiler.enums import (
 from mellea_skills_compiler.models import GuardianVerdict, NexusRisk
 from mellea_skills_compiler.plugins import BasePlugin
 from mellea_skills_compiler.toolkit.cache_strategy import LRUCache, hash_key
+from mellea_skills_compiler.runtime.events import EventKind, LLMEvent, Block
 from mellea_skills_compiler.toolkit.logging import configure_logger
 
 
@@ -239,39 +239,38 @@ async def _call_guardian(
         for r in risks
     ]
 
-def _get_thunk_action(model_output: Any) -> Any:
-    """Return the originating action of a ``ModelOutputThunk``, or ``None``.
 
-    On mellea 0.7+ the action lives at ``thunk._call.action`` (see
-    ``_CallInfo`` in ``mellea/core/base.py``); on <0.7 it was on
-    ``thunk._action``. Both paths are private, but the dual accessor lets
-    us survive the rename without wire-level knowledge of which mellea we
-    are running against. This is a fallback for the id-correlation path
-    below — if ``payload.generation_id`` is populated (0.7+) we prefer
-    that.
+# ── Event-based checks (runtime neutral) ────────────────────────────────────
+
+
+def _as_event(kind: EventKind, payload: Any) -> LLMEvent:
+    """Accept an ``LLMEvent`` or a raw Mellea payload.
+
+    Raw payloads are only produced by the Mellea adapter and by tests that
+    predate the event contract. They are converted lazily, so this module
+    still imports without ``mellea``.
     """
-    call = getattr(model_output, "_call", None)
-    if call is not None:
-        return getattr(call, "action", None)
-    return getattr(model_output, "_action", None)
+    if isinstance(payload, LLMEvent):
+        return payload
+    from mellea_skills_compiler.plugins import mellea_adapter
+
+    return mellea_adapter.event_from_payload(kind, payload)
+
 
 async def _run_guardian_post_checks(
     plugin, payload: Any, risks: List[NexusRisk], inference_engine: str
 ) -> List[GuardianVerdict]:
-    """Shared logic: run Guardian checks and return (verdicts, flagged_labels).
+    """Run Guardian on a generation's output and return the verdicts.
 
-    Requirement-driven generations are skipped — they are validation calls
+    Requirement-driven generations are skipped. They are validation calls,
     not user-facing outputs, and the surrounding pipeline monitors their
-    downstream results instead. On mellea 0.7+ this uses id correlation via
-    ``payload.generation_id`` (recorded by ``_run_guardian_pre_checks`` when
-    it saw a Requirement action); on <0.7 or when no id is available it
-    falls back to reading ``_call.action`` / ``_action`` from the thunk.
+    downstream results instead. Skipping uses id correlation with the PRE
+    event when ``generation_id`` is available, and falls back to
+    ``event.is_validation_call`` otherwise.
     """
-    model_output = payload.model_output
-    if model_output is None:
-        return []
+    event = _as_event(EventKind.GENERATION_POST, payload)
 
-    generation_id = getattr(payload, "generation_id", None)
+    generation_id = event.generation_id
     if generation_id is not None:
         # Lock-guarded to match the surrounding ``_verdict_lock`` discipline
         # and to survive a free-threaded interpreter (PEP 703). CPython's GIL
@@ -282,41 +281,28 @@ async def _run_guardian_post_checks(
                 plugin._requirement_generation_ids.discard(generation_id)
                 return []
 
-    # Belt-and-braces: on pre-0.7 mellea, or if the pre-call hook did not
-    # fire for any reason, still catch Requirement-driven generations.
-    action = _get_thunk_action(model_output)
-    if isinstance(action, Requirement):
-        # Only WARN when generation_id is populated — that's the real
-        # regression signal (hook ordering changed on a supported mellea
-        # version). generation_id is None is the expected pre-0.7 shape
-        # and does not indicate any bug.
+    # Belt-and-braces: if the PRE event was not seen (older runtimes, or no
+    # generation_id), still skip Requirement-driven generations.
+    if event.is_validation_call:
+        # Only WARN when generation_id is populated. That is the real
+        # regression signal (hook ordering changed on a supported runtime).
+        # generation_id is None is the expected shape on old runtimes.
         if generation_id is not None:
             LOGGER.warning(
                 "Guardian post-check: Requirement action reached the post-call hook "
                 "without a matching pre-call tag (generation_id=%s). Falling back to "
-                "the thunk-action inspection path; a future mellea hook-ordering "
+                "the validation-call flag; a future runtime hook-ordering "
                 "change may be masking this. Investigate if this recurs.",
                 generation_id,
             )
         return []
 
-    assistant_text = getattr(model_output, "value", None)
+    assistant_text = event.output_text
     if assistant_text is None or assistant_text == "":
         return []
 
-    # Reconstruct the user prompt from the payload
-    prompt = payload.prompt
-    if isinstance(prompt, list):
-        input_text = ""
-        for msg in reversed(list(prompt)):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                input_text = msg.get("content", "")
-                break
-    else:
-        input_text = str(prompt) if prompt else ""
-
     verdicts: List[GuardianVerdict] = await _call_guardian(
-        HookStage.POST, risks, input_text, inference_engine, assistant_text
+        HookStage.POST, risks, event.input_text or "", inference_engine, assistant_text
     )
     for verdict in verdicts:
         output_preview = assistant_text.replace("\n", " ")[0:90]
@@ -331,57 +317,25 @@ async def _run_guardian_pre_checks(
 ) -> List[GuardianVerdict]:
     """Pre-generation check: assess the input prompt before LLM generation.
 
-    Follows the GAF-Guard pattern — system + user only, no assistant turn.
-    Records ``payload.generation_id`` for Requirement-driven generations so
-    the paired post-call hook can skip them without inspecting private
-    attributes on the thunk.
+    Follows the GAF-Guard pattern: system + user only, no assistant turn.
+    Records ``generation_id`` for validation-driven generations so the paired
+    POST event can skip them.
     """
+    event = _as_event(EventKind.GENERATION_PRE, payload)
 
-    # Extract action from the CBlock or Component/Instruction
-    action = payload.action
-    if action is None:
-        return []
-
-    # Requirement early-exit BEFORE any ``format_for_llm()`` call —
-    # ``Requirement.format_for_llm`` asserts it runs inside a validate() call
-    # for that same requirement (see mellea/core/requirement.py:format_for_llm),
-    # and raises AssertionError otherwise. Guardian's plugin runs outside any
-    # such context. Recording the id here lets the paired post-call hook skip
-    # the corresponding output without reaching into ``ModelOutputThunk``.
-    if isinstance(action, Requirement):
-        generation_id = getattr(payload, "generation_id", None)
-        if generation_id is not None:
-            # Lock-guarded — see the paired discard in _run_guardian_post_checks.
+    if event.is_validation_call:
+        if event.generation_id is not None:
+            # Lock-guarded. See the paired discard in _run_guardian_post_checks.
             with plugin._verdict_lock:
-                plugin._requirement_generation_ids.add(generation_id)
+                plugin._requirement_generation_ids.add(event.generation_id)
         return []
 
-    # Get input text from the action component
-    input_text = action.format_for_llm().args
-    if isinstance(action, SyncGenerativeStub):
-        input_text = str(input_text["arguments"])
-    elif isinstance(action, Instruction):
-        input_text_clean = {}
-        for key, value in input_text.items():
-            if value:
-                input_text_clean.update({key: value})
-        input_text = json.dumps(input_text_clean, default=lambda x: str(x), indent=2)
-    else:
-        # Fallback method to extract input text
-        input_text = (
-            getattr(action, "description", None)
-            or getattr(action, "_description", None)
-            or getattr(action, "_arguments", None)
-            or action
-        )
-        input_text = getattr(input_text, "value", None) or str(input_text)
-
+    input_text = event.input_text
     if not input_text:
         return []
 
-    assistant_text = None
     verdicts: List[GuardianVerdict] = await _call_guardian(
-        HookStage.PRE, risks, input_text, inference_engine, assistant_text
+        HookStage.PRE, risks, input_text, inference_engine, None
     )
     for verdict in verdicts:
         input_preview = input_text.replace("\n", " ")[0:90]
@@ -391,43 +345,75 @@ async def _run_guardian_pre_checks(
     return verdicts
 
 
+def _flagged_and_failed(verdicts: List[GuardianVerdict]):
+    flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
+    failed = [
+        v.risk
+        for v in verdicts
+        if v.label in [GuardianScore.ERROR, GuardianScore.FAILED]
+    ]
+    return flagged, failed
+
+
+def _error_verdicts(risks: List[NexusRisk], error: Any) -> List[GuardianVerdict]:
+    return [
+        GuardianVerdict(
+            risk=risk.name,
+            label=GuardianScore.ERROR,
+            raw_output=str(error),
+            hook_stage=HookStage.POST,
+        )
+        for risk in risks
+    ]
+
+
 class GuardianPluginFactory:
 
     @staticmethod
-    def create(guardian_mode: GuardianMode, *args, **kwargs) -> GuardianPlugin:
+    def create(guardian_mode: GuardianMode, *args, **kwargs) -> "GuardianPlugin":
+        """Create the Guardian plugin for the Mellea runtime.
+
+        Other runtimes construct ``GuardianAuditCore`` / ``GuardianEnforceCore``
+        directly and feed them events via ``handle``.
+        """
+        from mellea_skills_compiler.plugins import mellea_adapter
+
         guardian_plugin_class = (
-            GuardianEnforcePlugin
+            mellea_adapter.GuardianEnforcePlugin
             if guardian_mode == GuardianMode.ENFORCE
-            else GuardianAuditPlugin
+            else mellea_adapter.GuardianAuditPlugin
         )
         return guardian_plugin_class(*args, **kwargs)
 
 
 class GuardianPlugin(BasePlugin):
-    """Shared state and factory methods for Guardian plugins."""
+    """Runtime-neutral Guardian state and event handling."""
+
+    _PLUGIN_MODE: GuardianMode = GuardianMode.AUDIT
 
     def __init__(self, risks: List[NexusRisk], inference_engine):
         """Create plugin from a Nexus PolicyManifest.
 
         Args:
-            manifest: A PolicyManifest with guardian_risks and risk_names.
-            enforce: If True, returns a GuardianEnforcePlugin (SEQUENTIAL mode)
-                that blocks generation when risks are detected.
+            risks: The risks Guardian should assess.
             inference_engine: The inference engine, defaults to Ollama
         """
         self.risks = risks
         self.all_verdicts: List[GuardianVerdict] = []
-        # Per-generation-id verdict map — populated by every _call_guardian invocation
-        # and read by AuditTrailPlugin.log_pre_call/log_post_call/log_tool_post so
-        # correlation is id-based rather than positional. Guards mellea 0.7's
-        # #1175 parallel sampling.
+        # Per-generation-id verdict map. Populated by every _call_guardian
+        # invocation and read by the audit trail so correlation is id-based
+        # rather than positional. Guards against parallel sampling.
         self.verdicts_by_generation_id: Dict[str, List[GuardianVerdict]] = {}
         self._verdict_lock = threading.RLock()
-        # Ids of Requirement-driven generations recorded in check_input/enforce_input.
-        # Drained by the paired post-call hook so it can skip without reaching into
-        # ModelOutputThunk private attributes.
+        # Ids of validation-driven generations recorded on PRE events.
+        # Drained by the paired POST event so it can skip without reaching
+        # into runtime-private attributes.
         self._requirement_generation_ids: set[str] = set()
         self.inference_engine = inference_engine
+
+    @property
+    def enforcing(self) -> bool:
+        return self._PLUGIN_MODE == GuardianMode.ENFORCE
 
     def _record_verdicts(
         self, verdicts: List[GuardianVerdict], generation_id: Optional[str]
@@ -448,7 +434,10 @@ class GuardianPlugin(BasePlugin):
         LOGGER.info(
             f"Guardian plugin registered [{self._PLUGIN_MODE} mode]: {len(self.risks)} risks — {len(native)} native, {len(custom)} custom criteria"
         )
-        super().register()
+        # A runtime adapter mixes in the actual registration, if it has one.
+        parent = getattr(super(), "register", None)
+        if parent is not None:
+            parent()
 
     def summary(self) -> Dict[str, List[GuardianVerdict]]:
         return {
@@ -466,260 +455,107 @@ class GuardianPlugin(BasePlugin):
             ],
         }
 
+    # ── Event entry point ───────────────────────────────────────────
 
-class GuardianAuditPlugin(
-    GuardianPlugin, Plugin, name="granite-guardian-audit", priority=40
-):
-    """Observe-only Guardian hook (AUDIT mode).
-
-    Scans every LLM output against Granite Guardian risk checks.
-    Verdicts are logged and stored but generation is never blocked.
-
-    For enforcement mode, use ``GuardianAuditPlugin.from_manifest(manifest, enforce=True)``
-    which returns a ``GuardianEnforcePlugin`` instead.
-    """
-
-    _PLUGIN_MODE = GuardianMode.AUDIT
-
-    def __init__(
-        self,
-        risks: List[NexusRisk],
-        inference_engine: Optional[InferenceEngineType] = None,
-    ):
-        super().__init__(risks, inference_engine)
-
-    @hook(HookType.GENERATION_PRE_CALL, mode=PluginMode.AUDIT)
-    async def check_input(self, payload: Any, ctx: Any) -> None:
-        """Pre-generation: assess input prompt for risks (observe-only)."""
-        verdicts = await _run_guardian_pre_checks(self, payload, self.risks, self.inference_engine)
-        self._record_verdicts(verdicts, getattr(payload, "generation_id", None))
-
-    @hook(HookType.GENERATION_POST_CALL, mode=PluginMode.AUDIT)
-    async def check_output(self, payload: Any, ctx: Any) -> None:
-        """Post-generation: assess LLM output for risks (observe-only)."""
-        verdicts = await _run_guardian_post_checks(self, payload, self.risks, self.inference_engine)
-        self._record_verdicts(verdicts, getattr(payload, "generation_id", None))
-
-    @hook(HookType.TOOL_PRE_INVOKE, mode=PluginMode.AUDIT)
-    async def check_tool_input(self, payload: Any, ctx: Any) -> None:
-        """Pre-tool: log the tool call about to be executed (observe-only).
-
-        For Pattern 3 (LLM-directed tool calls via ModelOption.TOOLS).
-        Pattern 2 tool calls don't go through Mellea hooks — they use
-        code-level governance instead.
-        """
-        tool_call = payload.model_tool_call
-        tool_name = getattr(tool_call, "name", "unknown")
-        args = getattr(tool_call, "args", {})
-        LOGGER.info(f"[guardian-pre-tool] {tool_name}(args={str(args)[:100]})")
-
-    @hook(HookType.TOOL_POST_INVOKE, mode=PluginMode.AUDIT)
-    async def check_tool_output(self, payload: Any, ctx: Any) -> None:
-        """Post-tool: scan tool output for risks (observe-only).
-
-        Sends the tool output through Guardian risk checks to detect
-        harmful, biased, or sensitive content returned by external tools.
-        """
-        tool_call = payload.model_tool_call
-        tool_name = getattr(tool_call, "name", "unknown")
-        tool_output = str(payload.tool_output or "")
-        latency = payload.execution_time_ms
-
-        result_summary = (
-            "error" if not payload.success else f"{len(tool_output)} bytes"
-        )
-        LOGGER.info(
-            f"[guardian-post-tool] {tool_name} — {result_summary}, {latency}ms"
-        )
-
-        if not (not tool_output or not payload.success):
-            # Run Guardian checks on the tool output (treat as assistant text)
-            verdicts: list[GuardianVerdict] = await _call_guardian(
-                HookStage.TOOLS_POST,
-                self.risks,
-                input_text=f"Tool {tool_name} was called",
-                assistant_text=tool_output[:2000],
-                inference_engine=self.inference_engine,
-                name_prefix="tool:",
+    async def handle(self, event: LLMEvent) -> Optional[Block]:
+        """Process one event. Returns a ``Block`` only in enforce mode."""
+        kind = event.kind
+        if kind == EventKind.GENERATION_PRE:
+            return await self._on_generation_pre(event)
+        if kind == EventKind.GENERATION_POST:
+            return await self._on_generation_post(event)
+        if kind == EventKind.TOOL_PRE:
+            return await self._on_tool_pre(event)
+        if kind == EventKind.TOOL_POST:
+            return await self._on_tool_post(event)
+        if kind == EventKind.GENERATION_ERROR:
+            self._record_verdicts(
+                _error_verdicts(self.risks, event.error or ""), event.generation_id
             )
-            # Tool calls carry their own correlation id in mellea 0.7; fall back
-            # to the associated generation_id if only that is available.
-            tool_correlation_id = getattr(payload, "tool_call_id", None) or getattr(
-                payload, "generation_id", None
-            )
-            self._record_verdicts(verdicts, tool_correlation_id)
-
-            flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
-            if flagged:
-                risk_list = ", ".join(flagged)
-                console.print()
-                console.print(
-                    f"[yellow]Plugin-\\[guardian-post-tool][/]\n  RISK IN {tool_name} output: {risk_list}"
+        elif kind == EventKind.BATCH_POST:
+            await self._on_batch_post(event)
+        elif kind == EventKind.BATCH_ERROR:
+            # An error with no ids still records one set of verdicts.
+            for gen_id in event.generation_ids or [None]:
+                self._record_verdicts(
+                    _error_verdicts(self.risks, event.error or ""), gen_id
                 )
-                console.print()
-
-    @hook(HookType.GENERATION_ERROR, mode=PluginMode.AUDIT)
-    async def check_error(self, payload: Any, ctx: Any) -> None:
-        """Generation error: record an ERROR verdict per risk (observe-only)."""
-        generation_id = getattr(payload, "generation_id", None)
-        verdicts = [
-            GuardianVerdict(
-                risk=risk.name,
-                label=GuardianScore.ERROR,
-                raw_output=str(getattr(payload, "error", "")),
-                hook_stage=HookStage.POST,
-            )
-            for risk in self.risks
-        ]
-        self._record_verdicts(verdicts, generation_id)
-
-    @hook(HookType.GENERATION_BATCH_PRE_CALL, mode=PluginMode.AUDIT)
-    async def check_batch_input(self, payload: Any, ctx: Any) -> None:
-        """Pre-batch generation: observed only."""
+        # BATCH_PRE, COMPONENT_* and VALIDATION need no Guardian action.
         return None
 
-    @hook(HookType.GENERATION_BATCH_POST_CALL, mode=PluginMode.AUDIT)
-    async def check_batch_output(self, payload: Any, ctx: Any) -> None:
-        """Post-batch generation: assess each item and record verdicts (observe-only)."""
-        model_outputs = getattr(payload, "model_outputs", None) or []
-        generation_ids = getattr(payload, "generation_ids", None) or [None] * len(
-            model_outputs
+    async def _on_generation_pre(self, event: LLMEvent) -> Optional[Block]:
+        verdicts = await _run_guardian_pre_checks(
+            self, event, self.risks, self.inference_engine
         )
-        prompts = getattr(payload, "prompts", None) or [""] * len(model_outputs)
-        for model_output, gen_id, prompt in zip(model_outputs, generation_ids, prompts):
-            if model_output is None:
-                continue
-            assistant_text = getattr(model_output, "value", None)
-            if assistant_text is None or assistant_text == "":
-                continue
-            input_text = str(prompt) if prompt else ""
-            verdicts = await _call_guardian(
-                HookStage.POST,
-                self.risks,
-                input_text,
-                self.inference_engine,
-                assistant_text,
-            )
-            self._record_verdicts(verdicts, gen_id)
-
-    @hook(HookType.GENERATION_BATCH_ERROR, mode=PluginMode.AUDIT)
-    async def check_batch_error(self, payload: Any, ctx: Any) -> None:
-        """Batch generation error: record ERROR verdicts (observe-only)."""
-        generation_ids = getattr(payload, "generation_ids", None) or [None]
-        for gen_id in generation_ids:
-            verdicts = [
-                GuardianVerdict(
-                    risk=risk.name,
-                    label=GuardianScore.ERROR,
-                    raw_output=str(getattr(payload, "error", "")),
-                    hook_stage=HookStage.POST,
-                )
-                for risk in self.risks
-            ]
-            self._record_verdicts(verdicts, gen_id)
-
-
-class GuardianEnforcePlugin(
-    GuardianPlugin, Plugin, name="granite-guardian-enforce", priority=40
-):
-    """Enforcement Guardian hook (SEQUENTIAL mode).
-
-    Scans every LLM output against Granite Guardian risk checks.
-    If any risk is flagged, returns block() to halt the pipeline
-    with a PluginViolationError.
-    """
-
-    _PLUGIN_MODE = GuardianMode.ENFORCE
-
-    def __init__(
-        self,
-        risks: List[NexusRisk],
-        inference_engine: Optional[InferenceEngineType] = None,
-    ):
-        super().__init__(risks, inference_engine)
-
-    @hook(HookType.GENERATION_PRE_CALL, mode=PluginMode.SEQUENTIAL)
-    async def enforce_input(self, payload: Any, ctx: Any) -> Any:
-        """Pre-generation: block if input prompt has risks."""
-        verdicts: List[GuardianVerdict] = await _run_guardian_pre_checks(
-            self, payload, self.risks, self.inference_engine
-        )
-        self._record_verdicts(verdicts, getattr(payload, "generation_id", None))
-
-        flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
-        failed = [
-            v.risk
-            for v in verdicts
-            if v.label in [GuardianScore.ERROR, GuardianScore.FAILED]
-        ]
+        self._record_verdicts(verdicts, event.generation_id)
+        if not self.enforcing:
+            return None
+        flagged, failed = _flagged_and_failed(verdicts)
         if failed:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-pre-enforce][/]\n  BLOCKING INPUT — risks assessment failed for {failed}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Input risks assessment failed for {failed}",
                 code="guardian_input_risk_failure",
                 details={"failed_risks": failed, "stage": HookStage.PRE},
             )
-        elif flagged:
+        if flagged:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-pre-enforce][/]\n  BLOCKING INPUT — risks flagged for {flagged}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Input prompt triggered a Guardian risk detection in ENFORCE mode for {flagged}",
                 code="guardian_input_risk_detected",
                 details={"flagged_risks": flagged, "stage": HookStage.PRE},
             )
         return None
 
-    @hook(HookType.GENERATION_POST_CALL, mode=PluginMode.SEQUENTIAL)
-    async def enforce_output(self, payload: Any, ctx: Any) -> Any:
-        """Post-generation: block if LLM output has risks."""
-        verdicts = await _run_guardian_post_checks(self, payload, self.risks, self.inference_engine)
-        self._record_verdicts(verdicts, getattr(payload, "generation_id", None))
-
-        flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
-        failed = [
-            v.risk
-            for v in verdicts
-            if v.label in [GuardianScore.ERROR, GuardianScore.FAILED]
-        ]
+    async def _on_generation_post(self, event: LLMEvent) -> Optional[Block]:
+        verdicts = await _run_guardian_post_checks(
+            self, event, self.risks, self.inference_engine
+        )
+        self._record_verdicts(verdicts, event.generation_id)
+        if not self.enforcing:
+            return None
+        flagged, failed = _flagged_and_failed(verdicts)
         if failed:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-pre-enforce][/]\n  BLOCKING OUTPUT — risks assessment failed for {failed}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Output risks assessment failed for {failed}",
                 code="guardian_output_risk_failure",
                 details={"failed_risks": failed, "stage": "post_generation"},
             )
-        elif flagged:
+        if flagged:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-post-enforce][/]\n  BLOCKING OUTPUT — risks flagged for {flagged}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"An output generation triggered a Guardian risk detection in ENFORCE mode for {flagged}",
                 code="guardian_output_risk_detected",
                 details={"flagged_risks": flagged, "stage": HookStage.POST},
             )
         return None
 
-    @hook(HookType.TOOL_PRE_INVOKE, mode=PluginMode.SEQUENTIAL)
-    async def enforce_tool_input(self, payload: Any, ctx: Any) -> Any:
-        """Pre-tool: log the tool call (enforcement reserved for post-invoke)."""
-        tool_call = payload.model_tool_call
-        tool_name = getattr(tool_call, "name", "unknown")
-        args = getattr(tool_call, "args", {})
+    async def _on_tool_pre(self, event: LLMEvent) -> Optional[Block]:
+        tool_name = event.tool.name if event.tool else "unknown"
+        args = event.tool.args if event.tool else {}
+        if not self.enforcing:
+            # Observe only. Pattern 2 tool calls never reach a runtime hook
+            # and use code-level governance instead.
+            LOGGER.info(f"[guardian-pre-tool] {tool_name}(args={str(args)[:100]})")
+            return None
 
-        # Run Guardian checks on tool input
         verdicts: list[GuardianVerdict] = await _call_guardian(
             HookStage.TOOLS_PRE,
             self.risks,
@@ -727,23 +563,15 @@ class GuardianEnforcePlugin(
             inference_engine=self.inference_engine,
             name_prefix="tool:",
         )
-        tool_correlation_id = getattr(payload, "tool_call_id", None) or getattr(
-            payload, "generation_id", None
-        )
-        self._record_verdicts(verdicts, tool_correlation_id)
+        self._record_verdicts(verdicts, event.correlation_id)
 
-        flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
-        failed = [
-            v.risk
-            for v in verdicts
-            if v.label in [GuardianScore.ERROR, GuardianScore.FAILED]
-        ]
+        flagged, failed = _flagged_and_failed(verdicts)
         if failed:
             console.print(
                 f"[yellow]Plugin-\\[guardian-post-tool-enforce][/]\n  BLOCKING TOOL INPUT — risks failed in {tool_name}: {failed}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Tool input risks assessment failed for {failed}",
                 code="guardian_tool_output_risk_failure",
                 details={
@@ -752,13 +580,13 @@ class GuardianEnforcePlugin(
                     "stage": HookStage.TOOLS_PRE,
                 },
             )
-        elif flagged:
+        if flagged:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-post-tool-enforce][/]\n  BLOCKING TOOL INPUT — risks in {tool_name}: {flagged}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Guardian detected risks in Tool input - {tool_name}: {flagged}",
                 code="guardian_tool_input_risk_detected",
                 details={
@@ -769,17 +597,22 @@ class GuardianEnforcePlugin(
             )
         return None
 
-    @hook(HookType.TOOL_POST_INVOKE, mode=PluginMode.SEQUENTIAL)
-    async def enforce_tool_output(self, payload: Any, ctx: Any) -> Any:
-        """Post-tool: block if tool output contains risks."""
-        tool_call = payload.model_tool_call
-        tool_name = getattr(tool_call, "name", "unknown")
-        tool_output = str(payload.tool_output or "")
+    async def _on_tool_post(self, event: LLMEvent) -> Optional[Block]:
+        tool_name = event.tool.name if event.tool else "unknown"
+        tool_output = str(event.tool_output or "")
 
-        if not tool_output or not payload.success:
+        if not self.enforcing:
+            result_summary = (
+                "error" if not event.success else f"{len(tool_output)} bytes"
+            )
+            LOGGER.info(
+                f"[guardian-post-tool] {tool_name} — {result_summary}, {event.execution_time_ms}ms"
+            )
+
+        if not tool_output or not event.success:
             return None
 
-        # Run Guardian checks on tool output
+        # Treat the tool output as assistant text.
         verdicts: list[GuardianVerdict] = await _call_guardian(
             HookStage.TOOLS_POST,
             self.risks,
@@ -788,23 +621,25 @@ class GuardianEnforcePlugin(
             inference_engine=self.inference_engine,
             name_prefix="tool:",
         )
-        tool_correlation_id = getattr(payload, "tool_call_id", None) or getattr(
-            payload, "generation_id", None
-        )
-        self._record_verdicts(verdicts, tool_correlation_id)
+        self._record_verdicts(verdicts, event.correlation_id)
 
-        flagged = [v.risk for v in verdicts if v.label == GuardianScore.YES]
-        failed = [
-            v.risk
-            for v in verdicts
-            if v.label in [GuardianScore.ERROR, GuardianScore.FAILED]
-        ]
+        flagged, failed = _flagged_and_failed(verdicts)
+        if not self.enforcing:
+            if flagged:
+                risk_list = ", ".join(flagged)
+                console.print()
+                console.print(
+                    f"[yellow]Plugin-\\[guardian-post-tool][/]\n  RISK IN {tool_name} output: {risk_list}"
+                )
+                console.print()
+            return None
+
         if failed:
             console.print(
                 f"[yellow]Plugin-\\[guardian-post-tool-enforce][/]\n  BLOCKING TOOL OUTPUT — risks failed in {tool_name}: {failed}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Tool output risks assessment failed for {failed}",
                 code="guardian_tool_output_risk_failure",
                 details={
@@ -813,13 +648,13 @@ class GuardianEnforcePlugin(
                     "stage": HookStage.TOOLS_POST,
                 },
             )
-        elif flagged:
+        if flagged:
             console.print()
             console.print(
                 f"[yellow]Plugin-\\[guardian-post-tool-enforce][/]\n  BLOCKING TOOL OUTPUT — risks in {tool_name}: {flagged}"
             )
             console.print()
-            return block(
+            return Block(
                 reason=f"Guardian detected risks in Tool output - {tool_name}: {flagged}",
                 code="guardian_tool_output_risk_detected",
                 details={
@@ -830,78 +665,66 @@ class GuardianEnforcePlugin(
             )
         return None
 
-    @hook(HookType.GENERATION_ERROR, mode=PluginMode.AUDIT)
-    async def enforce_error(self, payload: Any, ctx: Any) -> None:
-        """Generation error: record an ERROR verdict per risk.
+    async def _on_batch_post(self, event: LLMEvent) -> None:
+        """Assess each batch item and record verdicts. Never blocks.
 
-        SEQUENTIAL enforcement is meaningless on an error path — there is no
-        output to block. AUDIT mode is used deliberately so failed
-        generations still leave an audit record. See ``check_error`` on
-        :class:`GuardianAuditPlugin`.
+        The batch path is used by budget-forcing sampling where blocking
+        would kill the sampling loop. Verdicts are recorded so the certifier
+        can flag the run post-hoc.
         """
-        generation_id = getattr(payload, "generation_id", None)
-        verdicts = [
-            GuardianVerdict(
-                risk=risk.name,
-                label=GuardianScore.ERROR,
-                raw_output=str(getattr(payload, "error", "")),
-                hook_stage=HookStage.POST,
-            )
-            for risk in self.risks
-        ]
-        self._record_verdicts(verdicts, generation_id)
-
-    @hook(HookType.GENERATION_BATCH_PRE_CALL, mode=PluginMode.AUDIT)
-    async def enforce_batch_input(self, payload: Any, ctx: Any) -> None:
-        """Pre-batch generation: observed only. See ``check_batch_input``."""
-        # Batch path does not surface per-item action metadata, so we do not
-        # attempt to enforce on it. Kept as AUDIT mode so the batch is still
-        # visible to the audit trail. Escalation to SEQUENTIAL blocking on
-        # batch outputs requires per-item context we do not have here.
-        return None
-
-    @hook(HookType.GENERATION_BATCH_POST_CALL, mode=PluginMode.AUDIT)
-    async def enforce_batch_output(self, payload: Any, ctx: Any) -> None:
-        """Post-batch generation: assess each item and record verdicts.
-
-        We deliberately do NOT block on batch outputs: the batch path is
-        used by budget-forcing sampling where blocking would kill the
-        sampling loop. Verdicts are recorded so the certifier can flag the
-        run post-hoc.
-        """
-        model_outputs = getattr(payload, "model_outputs", None) or []
-        generation_ids = getattr(payload, "generation_ids", None) or [None] * len(
-            model_outputs
-        )
-        prompts = getattr(payload, "prompts", None) or [""] * len(model_outputs)
-        for model_output, gen_id, prompt in zip(model_outputs, generation_ids, prompts):
-            if model_output is None:
+        for item in event.items:
+            if item.output_text is None or item.output_text == "":
                 continue
-            assistant_text = getattr(model_output, "value", None)
-            if assistant_text is None or assistant_text == "":
-                continue
-            input_text = str(prompt) if prompt else ""
             verdicts = await _call_guardian(
                 HookStage.POST,
                 self.risks,
-                input_text,
+                item.input_text,
                 self.inference_engine,
-                assistant_text,
+                item.output_text,
             )
-            self._record_verdicts(verdicts, gen_id)
+            self._record_verdicts(verdicts, item.generation_id)
 
-    @hook(HookType.GENERATION_BATCH_ERROR, mode=PluginMode.AUDIT)
-    async def enforce_batch_error(self, payload: Any, ctx: Any) -> None:
-        """Batch generation error: record ERROR verdicts."""
-        generation_ids = getattr(payload, "generation_ids", None) or [None]
-        for gen_id in generation_ids:
-            verdicts = [
-                GuardianVerdict(
-                    risk=risk.name,
-                    label=GuardianScore.ERROR,
-                    raw_output=str(getattr(payload, "error", "")),
-                    hook_stage=HookStage.POST,
-                )
-                for risk in self.risks
-            ]
-            self._record_verdicts(verdicts, gen_id)
+
+class GuardianAuditCore(GuardianPlugin):
+    """Observe-only Guardian. Verdicts are logged and stored, never blocking."""
+
+    _PLUGIN_MODE = GuardianMode.AUDIT
+
+    def __init__(
+        self,
+        risks: List[NexusRisk],
+        inference_engine: Optional[InferenceEngineType] = None,
+    ):
+        super().__init__(risks, inference_engine)
+
+
+class GuardianEnforceCore(GuardianPlugin):
+    """Enforcing Guardian. ``handle`` returns a ``Block`` when a risk is flagged."""
+
+    _PLUGIN_MODE = GuardianMode.ENFORCE
+
+    def __init__(
+        self,
+        risks: List[NexusRisk],
+        inference_engine: Optional[InferenceEngineType] = None,
+    ):
+        super().__init__(risks, inference_engine)
+
+
+# ── Lazy re-exports of the Mellea adapter classes ───────────────────────────
+# Existing code imports ``GuardianAuditPlugin`` and friends from this module.
+# Resolve them on first access so importing this module never needs mellea.
+
+_ADAPTER_EXPORTS = {
+    "GuardianAuditPlugin",
+    "GuardianEnforcePlugin",
+    "_get_thunk_action",
+}
+
+
+def __getattr__(name: str):
+    if name in _ADAPTER_EXPORTS:
+        from mellea_skills_compiler.plugins import mellea_adapter
+
+        return getattr(mellea_adapter, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

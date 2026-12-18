@@ -32,6 +32,8 @@ Forbidden parameter names (spec KB6; live list read from `mellea.stdlib.componen
 
 ## Events certify consumes
 
+The neutral schema is `src/mellea_skills_compiler/runtime/events.py`. The table below is the Mellea hook view. Guardian also depends on Mellea component types (`Requirement`, `Instruction`, `SyncGenerativeStub`, `format_for_llm()`), and the Mellea adapter resolves those into plain text and an `is_validation_call` flag, so a new runtime supplies text, not components.
+
 Guardian and audit plugins (`plugins/guardian.py`, `plugins/audit.py`) register on these Mellea hook types.
 
 | Hook | Used by | Payload fields read |

@@ -1,14 +1,8 @@
-"""Audit trail hook — records every pipeline event to a JSONL LOGGER.
+"""Audit trail, independent of any LLM runtime.
 
-Captures generation calls, Guardian verdicts, component lifecycle events,
-and validation outcomes.  Designed to compose with GuardianAuditPlugin
-(priority 40) — this hook runs at priority 100 so Guardian verdicts are
-available in user_metadata by the time we LOGGER.
-
-Usage:
-    from audit_trail_hook import AuditTrailPlugin
-    plugin = AuditTrailPlugin(log_path="audit.jsonl")
-    register(plugin)
+Records every pipeline event to a JSONL log. This module imports nothing from
+``mellea``. Runtime adapters translate their hook payloads into
+``runtime.events.LLMEvent`` and call ``AuditTrail.handle``.
 """
 
 from __future__ import annotations
@@ -17,22 +11,42 @@ import json
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional, Union
-
-from mellea.plugins import HookType, Plugin, PluginMode, hook
+from typing import Optional
 
 from mellea_skills_compiler.enums import GuardianScore
 from mellea_skills_compiler.plugins import BasePlugin
 from mellea_skills_compiler.plugins.guardian import GuardianPlugin
+from mellea_skills_compiler.runtime.events import EventKind, LLMEvent
 from mellea_skills_compiler.toolkit.logging import configure_logger
 
 
 LOGGER = configure_logger()
 
 
-class AuditTrailPlugin(
-    BasePlugin, Plugin, name="mellea_skills_compiler-audit-trail", priority=100
-):
+def _verdict_dicts(verdicts) -> list:
+    return [
+        {
+            "risk": v.risk,
+            "label": v.label,
+            "raw": v.raw_output,
+            "ts": v.timestamp,
+            "stage": str(v.hook_stage),
+        }
+        for v in verdicts
+    ]
+
+
+def _risk_flags(verdicts: list) -> dict:
+    return {
+        "risk_detected": any(v.get("label") == GuardianScore.YES for v in verdicts),
+        "risk_failed": any(
+            v.get("label") in [GuardianScore.FAILED, GuardianScore.ERROR]
+            for v in verdicts
+        ),
+    }
+
+
+class AuditTrail(BasePlugin):
     """Append-only JSONL audit trail for GraniteClawHub PoC.
 
     Each entry contains:
@@ -40,8 +54,9 @@ class AuditTrailPlugin(
       - event-specific data (prompt preview, output preview, verdicts, etc.)
       - optional policy_id for traceability to organisational policy
 
-    The priority (100) ensures this runs after all transform/sequential hooks,
-    so user_metadata is fully populated (e.g. Guardian verdicts at pri 40).
+    Runtime neutral. A runtime adapter feeds it ``LLMEvent`` objects through
+    ``handle``. It must run after Guardian so verdicts are already recorded
+    (the Mellea adapter registers it at priority 100, Guardian at 40).
     """
 
     def __init__(
@@ -114,306 +129,167 @@ class AuditTrailPlugin(
             except Exception as e:
                 LOGGER.error(f"Unable to write audit trail - {str(e)}")
 
-    # ── Generation hooks ────────────────────────────────────────────
-    @hook(HookType.GENERATION_PRE_CALL, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_pre_call(self, payload: Any, ctx: Any) -> None:
-        """Log the prompt being sent to the LLM."""
-        action = payload.action
-        if action is None:
-            return
-        input_preview = dict(action.format_for_llm().args)
 
-        generation_id = getattr(payload, "generation_id", None)
-        recent = self._lookup_verdicts_by_generation_id(generation_id)
-        verdicts = [
-            {
-                "risk": v.risk,
-                "label": v.label,
-                "raw": v.raw_output,
-                "ts": v.timestamp,
-                "stage": str(v.hook_stage),
-            }
-            for v in recent
-        ]
+    # ── Event entry point ───────────────────────────────────────────
 
-        self._write(
-            {
+    async def handle(self, event: LLMEvent) -> None:
+        """Write one audit entry for ``event``."""
+        entry = self._entry_for(event)
+        if entry is not None:
+            self._write(entry)
+
+    def _entry_for(self, e: LLMEvent) -> Optional[dict]:
+        kind = e.kind
+        if kind == EventKind.GENERATION_PRE:
+            if e.input_preview is None:
+                return None
+            verdicts = _verdict_dicts(self._lookup_verdicts_by_generation_id(e.generation_id))
+            return {
                 "hook": "generation_pre_call",
-                "generation_id": generation_id,
-                "session_id": getattr(payload, "session_id", ""),
-                "request_id": getattr(payload, "request_id", ""),
-                "component_type": type(payload.action).__name__,
-                "input_preview": input_preview,
-                "risk_detected": any(
-                    v.get("label") == GuardianScore.YES for v in verdicts
-                ),
-                "risk_failed": any(
-                    v.get("label") in [GuardianScore.FAILED, GuardianScore.ERROR]
-                    for v in verdicts
-                ),
+                "generation_id": e.generation_id,
+                "session_id": e.session_id,
+                "request_id": e.request_id,
+                "component_type": e.component_type,
+                "input_preview": dict(e.input_preview),
+                **_risk_flags(verdicts),
                 "guardian_verdicts": verdicts,
-                "model_options": dict(getattr(payload, "model_options", {})),
+                "model_options": dict(e.model_options),
             }
-        )
-
-    @hook(HookType.GENERATION_POST_CALL, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_post_call(self, payload: Any, ctx: Any) -> None:
-        """Log LLM output and any Guardian verdicts."""
-        model_output = payload.model_output
-        output_text = getattr(model_output, "value", "") or "" if model_output else ""
-        try:
-            output_text = json.loads(output_text)
-        except:
-            pass
-        latency = getattr(payload, "latency_ms", 0)
-
-        generation_id = getattr(payload, "generation_id", None)
-        recent = self._lookup_verdicts_by_generation_id(generation_id)
-        verdicts = [
-            {
-                "risk": v.risk,
-                "label": v.label,
-                "raw": v.raw_output,
-                "ts": v.timestamp,
-                "stage": str(v.hook_stage),
-            }
-            for v in recent
-        ]
-
-        self._write(
-            {
+        if kind == EventKind.GENERATION_POST:
+            output_text = e.output_text or ""
+            try:
+                output_text = json.loads(output_text)
+            except Exception:
+                pass
+            verdicts = _verdict_dicts(self._lookup_verdicts_by_generation_id(e.generation_id))
+            return {
                 "hook": "generation_post_call",
-                "generation_id": generation_id,
-                "session_id": getattr(payload, "session_id", ""),
-                "request_id": getattr(payload, "request_id", ""),
+                "generation_id": e.generation_id,
+                "session_id": e.session_id,
+                "request_id": e.request_id,
                 "output_preview": output_text,
-                "latency_ms": latency,
-                "risk_detected": any(
-                    v.get("label") == GuardianScore.YES for v in verdicts
-                ),
-                "risk_failed": any(
-                    v.get("label") in [GuardianScore.FAILED, GuardianScore.ERROR]
-                    for v in verdicts
-                ),
+                "latency_ms": e.latency_ms,
+                **_risk_flags(verdicts),
                 "guardian_verdicts": verdicts,
             }
-        )
-
-    # ── Component hooks ─────────────────────────────────────────────
-    @hook(HookType.COMPONENT_PRE_EXECUTE, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_component_start(self, payload: Any, ctx: Any) -> None:
-        self._write(
-            {
+        if kind == EventKind.COMPONENT_PRE:
+            return {
                 "hook": "component_pre_execute",
-                "session_id": getattr(payload, "session_id", ""),
-                "component_type": getattr(payload, "component_type", ""),
+                "session_id": e.session_id,
+                "component_type": e.component_type,
             }
-        )
-
-    @hook(HookType.COMPONENT_POST_SUCCESS, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_component_success(self, payload: Any, ctx: Any) -> None:
-        self._write(
-            {
+        if kind == EventKind.COMPONENT_POST_OK:
+            return {
                 "hook": "component_post_success",
-                "session_id": getattr(payload, "session_id", ""),
-                "component_type": getattr(payload, "component_type", ""),
-                "latency_ms": getattr(payload, "latency_ms", 0),
+                "session_id": e.session_id,
+                "component_type": e.component_type,
+                "latency_ms": e.latency_ms,
             }
-        )
-
-    @hook(HookType.COMPONENT_POST_ERROR, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_component_error(self, payload: Any, ctx: Any) -> None:
-        self._write(
-            {
+        if kind == EventKind.COMPONENT_POST_ERROR:
+            return {
                 "hook": "component_post_error",
-                "session_id": getattr(payload, "session_id", ""),
-                "component_type": getattr(payload, "component_type", ""),
-                "error": str(getattr(payload, "error", "")),
+                "session_id": e.session_id,
+                "component_type": e.component_type,
+                "error": e.error or "",
             }
-        )
-
-    # ── Validation hooks ────────────────────────────────────────────
-    @hook(HookType.VALIDATION_POST_CHECK, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_validation(self, payload: Any, ctx: Any) -> None:
-        self._write(
-            {
+        if kind == EventKind.VALIDATION:
+            return {
                 "hook": "validation_post_check",
-                "session_id": getattr(payload, "session_id", ""),
-                "passed": getattr(payload, "passed", None),
-                "reason": getattr(payload, "reason", ""),
+                "session_id": e.session_id,
+                "passed": e.passed,
+                "reason": e.reason,
             }
-        )
-
-    # ── Tool hooks (Pattern 3: LLM-directed tool calls) ──────────
-    @hook(HookType.TOOL_PRE_INVOKE, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_tool_pre(self, payload: Any, ctx: Any) -> None:
-        """Log tool call before execution."""
-        tool_call = payload.model_tool_call
-        self._write(
-            {
+        if kind == EventKind.TOOL_PRE:
+            tool = e.tool
+            return {
                 "hook": "tool_pre_invoke",
-                "session_id": getattr(payload, "session_id", ""),
-                "tool_name": getattr(tool_call, "name", "unknown"),
-                "tool_args": str(getattr(tool_call, "args", {})),
+                "session_id": e.session_id,
+                "tool_name": tool.name if tool else "unknown",
+                "tool_args": str(tool.args if tool else {}),
                 "governance": "pattern3_llm_directed",
             }
-        )
+        if kind == EventKind.TOOL_POST:
+            return self._tool_post_entry(e)
+        if kind == EventKind.GENERATION_ERROR:
+            return {
+                "hook": "generation_error",
+                "generation_id": e.generation_id,
+                "session_id": e.session_id,
+                "request_id": e.request_id,
+                "error": e.error or "",
+            }
+        if kind == EventKind.BATCH_PRE:
+            return {
+                "hook": "generation_batch_pre_call",
+                "batch_size": e.batch_size,
+                "generation_ids": list(e.generation_ids),
+                "session_id": e.session_id,
+            }
+        if kind == EventKind.BATCH_ERROR:
+            return {
+                "hook": "generation_batch_error",
+                "generation_ids": list(e.generation_ids),
+                "session_id": e.session_id,
+                "error": e.error or "",
+            }
+        if kind == EventKind.BATCH_POST:
+            # One entry per item, so write here and return nothing further.
+            for item in e.items:
+                verdicts = _verdict_dicts(
+                    self._lookup_verdicts_by_generation_id(item.generation_id)
+                )
+                self._write(
+                    {
+                        "hook": "generation_batch_post_call",
+                        "generation_id": item.generation_id,
+                        "output_preview": item.output_text or "",
+                        **_risk_flags(verdicts),
+                        "guardian_verdicts": verdicts,
+                    }
+                )
+            return None
+        return None
 
-    @hook(HookType.TOOL_POST_INVOKE, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_tool_post(self, payload: Any, ctx: Any) -> None:
-        """Log tool result after execution."""
-        tool_call = payload.model_tool_call
-        tool_name = getattr(tool_call, "name", "unknown")
-        tool_output = str(payload.tool_output or "")
-
-        # Check for Guardian verdicts on tool output — prefer id-keyed lookup
-        # on 0.7; fall back to tool: prefix + trailing-slice on legacy paths.
-        tool_correlation_id = getattr(payload, "tool_call_id", None) or getattr(
-            payload, "generation_id", None
-        )
+    def _tool_post_entry(self, e: LLMEvent) -> dict:
+        tool = e.tool
+        tool_name = tool.name if tool else "unknown"
+        # Prefer id-keyed lookup; fall back to the "tool:" prefix with a
+        # trailing slice on runtimes that supply no correlation id.
+        correlation_id = e.correlation_id
         verdicts: list = []
         if self.guardian_plugin is not None:
-            if tool_correlation_id is not None:
-                for v in self.guardian_plugin.verdicts_by_generation_id.get(
-                    tool_correlation_id, []
-                ):
-                    verdicts.append(
-                        {
-                            "risk": v.risk,
-                            "label": v.label,
-                            "raw": v.raw_output,
-                            "ts": v.timestamp,
-                            "stage": str(v.hook_stage),
-                        }
+            if correlation_id is not None:
+                verdicts.extend(
+                    _verdict_dicts(
+                        self.guardian_plugin.verdicts_by_generation_id.get(
+                            correlation_id, []
+                        )
                     )
+                )
             if not verdicts:
-                # Legacy positional lookup.
                 recent = [
                     v
                     for v in self.guardian_plugin.all_verdicts
                     if v.risk.startswith("tool:")
                 ]
                 verdicts.extend(
-                    [
-                        {
-                            "risk": v.risk,
-                            "label": v.label,
-                            "raw": v.raw_output,
-                            "ts": v.timestamp,
-                            "stage": str(v.hook_stage),
-                        }
-                        for v in recent[
-                            -len(getattr(self.guardian_plugin, "risks", [])) :
-                        ]
-                    ]
+                    _verdict_dicts(
+                        recent[-len(getattr(self.guardian_plugin, "risks", [])) :]
+                    )
                 )
-
-        self._write(
-            {
-                "hook": "tool_post_invoke",
-                "session_id": getattr(payload, "session_id", ""),
-                "tool_name": tool_name,
-                "tool_args": str(getattr(tool_call, "args", {})),
-                "output_preview": tool_output,
-                "execution_time_ms": payload.execution_time_ms,
-                "success": payload.success,
-                "error": str(payload.error) if payload.error else "",
-                "guardian_verdicts": verdicts,
-                "risk_detected": any(
-                    v.get("label") == GuardianScore.YES for v in verdicts
-                ),
-                "risk_failed": any(
-                    v.get("label") in [GuardianScore.FAILED, GuardianScore.ERROR]
-                    for v in verdicts
-                ),
-                "governance": "pattern3_llm_directed",
-            }
-        )
-
-    # ── Generation-error + batch hooks (mellea 0.7) ────────────────
-    @hook(HookType.GENERATION_ERROR, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_generation_error(self, payload: Any, ctx: Any) -> None:
-        """Log a failed generation. Uses public ``ModelOutputThunk.error``.
-
-        Added in mellea 0.7 (#1307). Without this, failed generations left
-        no audit record and Guardian verdicts on them were positional-only.
-        """
-        generation_id = getattr(payload, "generation_id", None)
-        self._write(
-            {
-                "hook": "generation_error",
-                "generation_id": generation_id,
-                "session_id": getattr(payload, "session_id", ""),
-                "request_id": getattr(payload, "request_id", ""),
-                "error": str(getattr(payload, "error", "")),
-            }
-        )
-
-    @hook(HookType.GENERATION_BATCH_PRE_CALL, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_batch_pre_call(self, payload: Any, ctx: Any) -> None:
-        """Log a batch generation about to fire."""
-        prompts = getattr(payload, "prompts", None) or []
-        generation_ids = getattr(payload, "generation_ids", None) or []
-        self._write(
-            {
-                "hook": "generation_batch_pre_call",
-                "batch_size": len(prompts),
-                "generation_ids": list(generation_ids),
-                "session_id": getattr(payload, "session_id", ""),
-            }
-        )
-
-    @hook(HookType.GENERATION_BATCH_POST_CALL, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_batch_post_call(self, payload: Any, ctx: Any) -> None:
-        """Log each item of a batch generation with its Guardian verdicts."""
-        model_outputs = getattr(payload, "model_outputs", None) or []
-        generation_ids = getattr(payload, "generation_ids", None) or [None] * len(
-            model_outputs
-        )
-        for model_output, gen_id in zip(model_outputs, generation_ids):
-            output_text = getattr(model_output, "value", "") or "" if model_output else ""
-            recent = self._lookup_verdicts_by_generation_id(gen_id)
-            verdicts = [
-                {
-                    "risk": v.risk,
-                    "label": v.label,
-                    "raw": v.raw_output,
-                    "ts": v.timestamp,
-                    "stage": str(v.hook_stage),
-                }
-                for v in recent
-            ]
-            self._write(
-                {
-                    "hook": "generation_batch_post_call",
-                    "generation_id": gen_id,
-                    "output_preview": output_text,
-                    "risk_detected": any(
-                        v.get("label") == GuardianScore.YES for v in verdicts
-                    ),
-                    "risk_failed": any(
-                        v.get("label") in [GuardianScore.FAILED, GuardianScore.ERROR]
-                        for v in verdicts
-                    ),
-                    "guardian_verdicts": verdicts,
-                }
-            )
-
-    @hook(HookType.GENERATION_BATCH_ERROR, mode=PluginMode.FIRE_AND_FORGET)
-    async def log_batch_error(self, payload: Any, ctx: Any) -> None:
-        """Log a batch generation error."""
-        generation_ids = getattr(payload, "generation_ids", None) or []
-        self._write(
-            {
-                "hook": "generation_batch_error",
-                "generation_ids": list(generation_ids),
-                "session_id": getattr(payload, "session_id", ""),
-                "error": str(getattr(payload, "error", "")),
-            }
-        )
-
-    # STREAMING_* hooks intentionally not subscribed — the compiler does not
-    # currently emit streaming pipelines.
+        return {
+            "hook": "tool_post_invoke",
+            "session_id": e.session_id,
+            "tool_name": tool_name,
+            "tool_args": str(tool.args if tool else {}),
+            "output_preview": e.tool_output or "",
+            "execution_time_ms": e.execution_time_ms,
+            "success": e.success,
+            "error": e.error or "",
+            "guardian_verdicts": verdicts,
+            **_risk_flags(verdicts),
+            "governance": "pattern3_llm_directed",
+        }
 
     # ── Summary ─────────────────────────────────────────────────────
     def summary(self) -> dict:
@@ -435,3 +311,16 @@ class AuditTrailPlugin(
             "tool_risks_failed": len(tool_risks_failed),
             "log_file": str(self.log_path),
         }
+
+
+# ── Lazy re-export of the Mellea adapter class ──────────────────────────────
+# Existing code imports ``AuditTrailPlugin`` from this module. Resolve it on
+# first access so importing this module never needs mellea.
+
+
+def __getattr__(name: str):
+    if name == "AuditTrailPlugin":
+        from mellea_skills_compiler.plugins import mellea_adapter
+
+        return mellea_adapter.AuditTrailPlugin
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

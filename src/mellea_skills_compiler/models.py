@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from mellea.plugins import PluginViolationError
 from pydantic import TypeAdapter
 from pydantic.dataclasses import dataclass
 
@@ -176,7 +175,7 @@ class FixtureResult:
         return cls(status="success", fixture=fixture, output=output)
 
     @classmethod
-    def blocked(cls, fixture: Fixture, e: PluginViolationError):
+    def blocked(cls, fixture: Fixture, e: Any):
         LOGGER.warning(
             f"Fixture[{fixture.id}] - Pipeline BLOCKED by Guardian enforcement. {e.reason}"
         )

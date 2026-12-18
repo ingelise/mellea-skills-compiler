@@ -28,8 +28,10 @@ Mellea stays supported as one runtime among others.
 ## Steps
 
 1. **Spike.** Enumerate every Mellea symbol and keyword argument the compiled code and the spec use. Output is the contract. **Done.** See the contract doc.
-2. **Event contract.** Define the audit event schema (`gen_pre`, `gen_post`, `validation`, `tool_pre`, `tool_post`, `error`) from what `guardian.py` and `audit.py` read. Port both plugins to it. Mellea hooks become one adapter, `skillrt` the other.
-   - Gate: existing `tests/.../plugins` pass unchanged under the Mellea adapter.
+2. **Event contract.** **Done on this branch.** `runtime/events.py` defines `LLMEvent`, `EventKind`, `ToolCall`, `BatchItem` and `Block`. `plugins/guardian.py` and `plugins/audit.py` are now runtime neutral (`GuardianPlugin.handle(event)`, `AuditTrail.handle(event)`). `plugins/mellea_adapter.py` is the only module that imports `mellea`. It converts payloads to events (`event_from_payload`), registers the hooks, and turns a `Block` into Mellea's `block(...)`.
+   - Gate met: all 742 existing tests pass unchanged (same 2 unrelated `test_export_mcp.py` failures as before the change), plus 38 new tests. They include an import check with `mellea` blocked and a parity test that drives the same scenario through Mellea payloads and through hand-built events and compares the audit entries.
+   - Not yet neutral: `certification/pipeline.py` still imports `PluginViolationError` and `initialize_plugins` from Mellea. That is runtime wiring and belongs with step 3 and step 5.
+   - Known behaviour change: on a POST event with no model output, the paired validation id is now discarded before returning. It used to be left in the set. This only removes a leak.
 3. **Build `skillrt`.** OpenAI-compatible client (Ollama and vLLM), repair loop with failure feedback, JSON-schema output with Pydantic parsing, hook bus. Add `--runtime mellea|skillrt`, default `mellea`.
    - Gate: unit tests for every Tier 1 symbol in the contract.
 4. **Equivalence gate.** Retarget the four examples. Run fixtures under both runtimes. Compare outputs and `audit_trail.jsonl` event sequences. No control may drop from AUTOMATED to PARTIAL or MANUAL.
