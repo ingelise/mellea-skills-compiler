@@ -1,0 +1,4 @@
+The *.jinja2 files in this directory are copied verbatim from Mellea
+(https://github.com/generative-computing/mellea, Apache License 2.0) so that
+skillrt renders byte-identical prompts. Instruction.default.jinja2 and
+Instruction.granite.jinja2 are Mellea's templates/prompts/{default,granite}/Instruction.jinja2.

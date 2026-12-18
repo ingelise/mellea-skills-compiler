@@ -35,7 +35,11 @@ dependencies = [
     "rich",
     "typer",
     "anthropic",
-    "packaging"
+    "packaging",
+    # skillrt (src/skillrt) runtime dependencies
+    "pydantic>=2",
+    "httpx",
+    "jinja2",
 ]
 
 [project.optional-dependencies]
