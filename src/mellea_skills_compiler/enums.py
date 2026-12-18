@@ -84,6 +84,13 @@ class CoverageLevel(Enum):
     MANUAL = "MANUAL"
 
 
+class Runtime(StrEnum):
+    """LLM runtime that compiled skills execute on."""
+
+    MELLEA = "mellea"
+    SKILLRT = "skillrt"
+
+
 class GuardianMode(StrEnum):
     DISABLED = "disabled"
     ENFORCE = "enforce"

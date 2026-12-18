@@ -15,6 +15,7 @@ from mellea_skills_compiler.certification.exceptions import CertificationInterru
 from mellea_skills_compiler.enums import (
     GuardianMode,
     InferenceEngineType,
+    Runtime,
 )
 from mellea_skills_compiler.toolkit.logging import configure_logger
 from mellea_skills_compiler.toolkit.profiling import profile_if_enabled
@@ -247,6 +248,13 @@ def run(
             help="Model to use for Risk Assessment. The `--inference-engine` option must support the model. If set to None, the default guardian model for the inference engine will be used.",
         ),
     ] = None,
+    runtime: Annotated[
+        Literal["mellea", "skillrt"],
+        typer.Option(
+            "--runtime",
+            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library.",
+        ),
+    ] = "mellea",
     inference_engine: Annotated[
         Literal["ollama", "vllm"],
         typer.Option(
@@ -276,6 +284,7 @@ def run(
             input=input,
             guardian_model=guardian_model,
             inference_engine_type=InferenceEngineType[inference_engine],
+            runtime=Runtime(runtime),
         )
     except Exception as e:
         LOGGER.error(f"Pipeline run command failed - {str(e)}")
@@ -375,6 +384,13 @@ def certify(
             help="Model to use for Risk Assessment. The `--inference-engine` option must support the model. If set to None, the default guardian model for the inference engine will be used.",
         ),
     ] = None,
+    runtime: Annotated[
+        Literal["mellea", "skillrt"],
+        typer.Option(
+            "--runtime",
+            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library.",
+        ),
+    ] = "mellea",
     inference_engine: Annotated[
         Literal["ollama", "vllm"],
         typer.Option(
@@ -406,6 +422,7 @@ def certify(
             risk_model=risk_model,
             guardian_model=guardian_model,
             inference_engine_type=InferenceEngineType[inference_engine],
+            runtime=Runtime(runtime),
         )
         if result is not None and result.status == "failed":
             raise typer.Exit(code=1)

@@ -15,13 +15,13 @@ End-to-end demonstration:
 import json
 import random
 from collections import Counter
+import contextlib
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import datetime
 from logging import Logger
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from mellea.plugins import PluginViolationError
 from pydantic import TypeAdapter
 from rich.console import Console
 
@@ -46,6 +46,7 @@ from mellea_skills_compiler.enums import (
     HookStage,
     InferenceEngineType,
     NexusRiskSource,
+    Runtime,
     SpecFileFormat,
 )
 from mellea_skills_compiler.inference import InferenceService
@@ -56,11 +57,10 @@ from mellea_skills_compiler.models import (
     PolicyManifest,
     RunResult,
 )
-from mellea_skills_compiler.plugins.audit import AuditTrailPlugin
-from mellea_skills_compiler.plugins.guardian import (
-    GuardianPlugin,
-    GuardianPluginFactory,
-)
+from mellea_skills_compiler.plugins.audit import AuditTrail
+from mellea_skills_compiler.plugins.blocked import blocked_error_types
+from mellea_skills_compiler.plugins.guardian import GuardianPlugin
+from mellea_skills_compiler.plugins.runtimes import get_runtime
 from mellea_skills_compiler.toolkit.file_utils import (
     load_fixtures,
     load_skill_pipeline,
@@ -92,7 +92,7 @@ def _run_single_fixture(pipeline_fn: Callable, fixture: Fixture):
             output = pipeline_fn(**fixture.context)
         else:
             output = pipeline_fn(fixture.context)
-    except PluginViolationError as e:
+    except blocked_error_types() as e:
         return FixtureResult.blocked(fixture=fixture, e=e)
     except Exception as e:
         return FixtureResult.failed(fixture=fixture, e=e)
@@ -150,11 +150,13 @@ def run_pipeline(
     input: Optional[str] = None,
     guardian_model: Optional[str] = None,
     inference_engine_type: InferenceEngineType = InferenceEngineType.OLLAMA,
+    runtime: Runtime = Runtime.MELLEA,
 ) -> RunResult:
     """Full Certification Pipeline for Mellea skill
 
     Args:
         pipeline_dir (Path): Compiled Mellea skill pipeline directory.
+        runtime (Runtime): LLM runtime the package executes on. Defaults to Mellea.
         guardian_mode (GuardianMode): Run pipeline in enforce mode (block on risk detection), audit mode or with guardian assessment disabled.
         fixture_id (str, optional): fixture_id to run through the Mellea pipeline. If None, uses input parameter.
         input (str, optional): input specification to run through the Mellea pipeline. Supports five input types.
@@ -170,9 +172,14 @@ def run_pipeline(
 
     run_dir: Optional[Path] = None
     guardian_plugin: Optional[GuardianPlugin] = None
-    audit_plugin: Optional[AuditTrailPlugin] = None
+    audit_plugin: Optional[AuditTrail] = None
+    runtime_support = get_runtime(runtime)
+    package_context = contextlib.ExitStack()
 
     try:
+        # Packages compiled for Mellea import ``mellea``; the runtime decides what that means.
+        package_context.enter_context(runtime_support.package_context())
+
         # Verify skill pipeline directory exists
         if pipeline_dir.exists():
             # Verify that given path is a directory
@@ -218,23 +225,18 @@ def run_pipeline(
                     LOGGER.info(
                         "Configuring Guardian hooks from Policy Manifest...",
                     )
-                    guardian_plugin = GuardianPluginFactory.create(
+                    guardian_plugin = runtime_support.create_guardian(
                         guardian_mode,
                         manifest.risks,
                         InferenceService.guardian_engine(
                             guardian_model, inference_engine_type
                         ),
                     )
-                    import asyncio
-
-                    from mellea.plugins.manager import initialize_plugins
-
-                    asyncio.run(initialize_plugins(timeout=30))
+                    runtime_support.start()
 
                     guardian_plugin.register()
-                    audit_plugin = AuditTrailPlugin(
-                        log_path=run_dir / "audit_trail.jsonl",
-                        guardian_plugin=guardian_plugin,
+                    audit_plugin = runtime_support.create_audit(
+                        run_dir / "audit_trail.jsonl", guardian_plugin
                     )
                     audit_plugin.register()
             except Exception as e:
@@ -287,6 +289,7 @@ def run_pipeline(
             guardian_plugin.deregister()
         if audit_plugin:
             audit_plugin.deregister()
+        package_context.close()
 
 
 def full_pipeline(
@@ -296,11 +299,13 @@ def full_pipeline(
     risk_model: Optional[str] = None,
     guardian_model: Optional[str] = None,
     inference_engine_type: InferenceEngineType = InferenceEngineType.OLLAMA,
+    runtime: Runtime = Runtime.MELLEA,
 ) -> RunResult:
     """Full Certification Pipeline for Mellea skill
 
     Args:
         pipeline_dir (Path): Compiled Mellea skill pipeline directory.
+        runtime (Runtime): LLM runtime the package executes on. Defaults to Mellea.
         guardian_mode (GuardianMode): Run pipeline in enforce mode (block on risk detection), audit mode or with guardian assessment disabled.
         n_fixtures (int): Specify the number of fixtures to evaluate for the certification process. Defaults to 3.
         risk_model (Optional[str], optional): Model to use for Risk and Action Identification. The `inference_engine` param must support the model. If set to None, the default model for the inference engine will be used.
@@ -316,9 +321,13 @@ def full_pipeline(
 
     audit_dir: Optional[Path] = None
     guardian_plugin: Optional[GuardianPlugin] = None
-    audit_plugin: Optional[AuditTrailPlugin] = None
+    audit_plugin: Optional[AuditTrail] = None
+    runtime_support = get_runtime(runtime)
+    package_context = contextlib.ExitStack()
 
     try:
+        package_context.enter_context(runtime_support.package_context())
+
         # Verify skill pipeline directory exists
         if pipeline_dir.exists():
             # Verify that given path is a directory
@@ -417,21 +426,17 @@ def full_pipeline(
         LOGGER.info(
             "Configuring Guardian hooks from Policy Manifest...",
         )
-        guardian_plugin = GuardianPluginFactory.create(
+        guardian_plugin = runtime_support.create_guardian(
             guardian_mode,
             manifest.risks,
             InferenceService.guardian_engine(guardian_model, inference_engine_type),
         )
-        import asyncio
-
-        from mellea.plugins.manager import initialize_plugins
-
-        asyncio.run(initialize_plugins(timeout=30))
+        runtime_support.start()
 
         guardian_plugin.register()
 
-        audit_plugin = AuditTrailPlugin(
-            log_path=audit_dir / "audit_trail.jsonl", guardian_plugin=guardian_plugin
+        audit_plugin = runtime_support.create_audit(
+            audit_dir / "audit_trail.jsonl", guardian_plugin
         )
         audit_plugin.register()
 
@@ -663,3 +668,4 @@ def full_pipeline(
             guardian_plugin.deregister()
         if audit_plugin:
             audit_plugin.deregister()
+        package_context.close()
