@@ -70,6 +70,28 @@ class FakeOllama:
                             "eval_count": 1,
                         }
                     )
+                elif self.path.endswith("/chat/completions"):
+                    # OpenAI-compatible endpoint, used by frameworks such as DSPy.
+                    outer.requests.append(body)
+                    content = outer.responder(body) if outer.responder else (
+                        outer.replies.pop(0) if outer.replies else "yes"
+                    )
+                    self._send(
+                        {
+                            "id": "chatcmpl-1",
+                            "object": "chat.completion",
+                            "created": 1,
+                            "model": body.get("model"),
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {"role": "assistant", "content": content},
+                                    "finish_reason": "stop",
+                                }
+                            ],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                        }
+                    )
                 else:
                     self._send({"status": "success"})
 

@@ -42,7 +42,10 @@ def test_mellea_is_an_optional_extra_not_a_dependency():
     assert not [d for d in project["dependencies"] if d.lower().startswith("mellea[") or d.lower().startswith("mellea>")]
     assert project["optional-dependencies"]["mellea"] == [MELLEA_PIN]
     # The test environment installs it, so the Mellea-runtime tests keep running.
-    assert any("[mellea]" in d for d in project["optional-dependencies"]["tests"])
+    assert any(
+        d.startswith("mellea-skills-compiler[") and "mellea" in d.split("[")[1].split(",")
+        for d in project["optional-dependencies"]["tests"]
+    )
 
 
 def test_every_module_imports_without_mellea_except_the_adapter():

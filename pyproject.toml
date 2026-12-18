@@ -46,7 +46,15 @@ dependencies = [
 # NOTE: ai-atlas-nexus currently declares an unpinned `mellea` dependency of its own, so a plain
 # install still pulls Mellea in transitively; see docs/STEP6_OPTIONAL_MELLEA_REPORT.md.
 mellea = ["mellea[hooks]>=0.9.0,<0.10"]
-tests = ["pytest", "pytest-cov", "pytest-asyncio", "mellea-skills-compiler[mellea]"]
+# Optional adapters that put other frameworks on the skillrt hook bus (src/skillrt/adapters).
+dspy = ["dspy>=3.5,<4"]
+pydantic-ai = ["pydantic-ai-slim>=2,<3"]
+tests = [
+    "pytest",
+    "pytest-cov",
+    "pytest-asyncio",
+    "mellea-skills-compiler[mellea,dspy,pydantic-ai]",
+]
 secrets = ["detect-secrets @ git+https://github.com/ibm/detect-secrets.git@master#egg=detect-secrets"]
 docs = ["zensical", "mkdocstrings-python"]
 profile = ["yappi>=1.6,<2"]
