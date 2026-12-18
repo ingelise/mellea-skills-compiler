@@ -1,0 +1,148 @@
+{
+  "format_version": "1.0",
+  "checked_at": "2026-12-18T18:24:26.107833+00:00",
+  "package_path": "<compile dir>/weather_mellea",
+  "overall_verdict": "pass",
+  "lints": [
+    {
+      "lint_id": "fixtures-loader-contract",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "fixture-data-files-exist",
+      "verdict": "pass",
+      "files_checked": 8,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "pyproject-package-discovery",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "bundled-asset-path-resolution",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "runtime-defaults-bound",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "session-method-arity",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "instruct-result-parse-before-access",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "format-annotation",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "raw-llm-json-parse",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "session-boundary",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "validation-fn-not-called-directly",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "fixture-pydantic-coercion",
+      "verdict": "pass",
+      "files_checked": 0,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "grounding-context-types",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "stdlib-arg-types",
+      "verdict": "pass",
+      "files_checked": 2,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "prefix-persona",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "parseable",
+      "verdict": "pass",
+      "files_checked": 16,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "melleafy-manifest",
+      "verdict": "pass",
+      "files_checked": 1,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "import-soundness",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "skillrt-unsupported-api",
+      "verdict": "pass",
+      "files_checked": 7,
+      "skipped_reason": null,
+      "failures": []
+    },
+    {
+      "lint_id": "import-side-effects",
+      "verdict": "pass",
+      "files_checked": 5,
+      "skipped_reason": null,
+      "failures": []
+    }
+  ]
+}

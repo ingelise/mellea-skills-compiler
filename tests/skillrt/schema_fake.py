@@ -49,6 +49,8 @@ def instance(schema: Dict[str, Any], root: Dict[str, Any], depth: int = 0) -> An
 
 def respond(body: Dict[str, Any]) -> str:
     fmt = body.get("format")
+    if fmt is None:  # OpenAI-compatible structured output
+        fmt = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema")
     if isinstance(fmt, dict):
         return json.dumps(instance(fmt, fmt))
     last = (body.get("messages") or [{}])[-1].get("content", "")

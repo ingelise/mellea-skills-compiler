@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import json
 import shutil
 import subprocess
@@ -53,12 +54,16 @@ def purge(package: str) -> None:
         del sys.modules[name]
 
 
-def run_once(tmp_path, skill, runtime, fake, mode=GuardianMode.DISABLED):
+def run_once(tmp_path, skill, runtime, fake, mode=GuardianMode.DISABLED, *, backend=None, limit=None):
     package = SKILLS[skill]
     work = tmp_path / runtime.value
     work.mkdir()
     shutil.copytree(EXAMPLES / skill / package, work / package, ignore=shutil.ignore_patterns("__pycache__"))
     fixture_ids = sorted(p.stem for p in (work / package / "fixtures").glob("*.py") if p.stem != "__init__")
+    fixture_ids = fixture_ids[:limit]
+    if backend:
+        config = work / package / "config.py"
+        config.write_text(re.sub(r'(?m)^BACKEND: Final\[str\] = .*$', f'BACKEND: Final[str] = "{backend}"', config.read_text()))
     if mode != GuardianMode.DISABLED:
         write_manifest(work)
     outputs, requests, trails = {}, {}, {}
@@ -133,3 +138,34 @@ def test_audit_trail_equivalent(skill, tmp_path, monkeypatch, fake_ollama):
         assert sorted(map(json.dumps, a)) == sorted(map(json.dumps, b)), f"{fid}: audit entries differ"
         for hook in {e["hook"] for e in a}:
             assert [e for e in a if e["hook"] == hook] == [e for e in b if e["hook"] == hook], f"{fid}: {hook} order differs"
+
+
+def _without_null_tools(requests):
+    """Mellea's OpenAI backend sends ``"tools": null``; it carries no meaning."""
+    return sorted(json.dumps({k: v for k, v in r.items() if not (k == "tools" and v is None)}, sort_keys=True) for r in requests)
+
+
+@pytest.mark.parametrize("skill", list(SKILLS))
+def test_openai_compatible_requests_match(skill, tmp_path, monkeypatch, fake_ollama):
+    """Same requests over the OpenAI-compatible path (the one used with real hosted models).
+
+    Found by running a real model: Mellea sends ``strict: true`` in ``response_format`` and skillrt
+    did not, which changed what the model produced for the same input.
+    """
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, stdout="Sunny +20C", stderr="")
+        if cmd and cmd[0] == "curl"
+        else real_run(cmd, *a, **k),
+    )
+    monkeypatch.setenv("OPENAI_BASE_URL", fake_ollama.url + "/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    m_out, m_req, _ = run_once(tmp_path, skill, Runtime.MELLEA, fake_ollama, backend="openai", limit=2)
+    s_out, s_req, _ = run_once(tmp_path, skill, Runtime.SKILLRT, fake_ollama, backend="openai", limit=2)
+    assert m_out == s_out and m_out
+    for fid in m_req:
+        if m_req[fid]:
+            assert _without_null_tools(map(json.loads, m_req[fid])) == _without_null_tools(map(json.loads, s_req[fid])), fid
+    assert any(m_req.values()) or skill == "clawdefender"  # clawdefender makes no model calls

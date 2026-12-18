@@ -1,0 +1,101 @@
+{
+  "constants": [
+    {"name": "BACKEND", "value": "ollama", "type": "str", "category": "C8"},
+    {"name": "MODEL_ID", "value": "granite4.1:3b", "type": "str", "category": "C8"},
+    {
+      "name": "REQUIRED_BINARIES",
+      "value": ["curl"],
+      "type": "list",
+      "category": "C8",
+      "provenance": {"source_file": "spec.md", "source_lines": "4-5"}
+    },
+    {"name": "LOOP_BUDGET", "value": 3, "type": "int"},
+    {
+      "name": "INTENT_SYSTEM_PROMPT",
+      "value": "You are a careful weather-request router. You read a user's request about the weather and report its scope, kind and location as JSON.",
+      "type": "str"
+    },
+    {
+      "name": "INTENT_INSTRUCTIONS",
+      "value": "Read the user's weather request and fill in the JSON fields.\n- scope: 'in_scope' for current weather, rain checks, temperature in a city, weather forecasts, and travel-planning weather checks. Otherwise use exactly one of: 'historical' (historical weather data), 'climate' (climate analysis or trends), 'microclimate' (hyper-local microclimate data), 'severe_alerts' (severe weather alerts), 'aviation_marine' (aviation or marine weather such as METAR).\n- query_type: 'current_conditions' for a general 'What's the weather?' question; 'current_summary' for a one-line summary; 'current_detailed' for detailed current conditions; 'rain' for 'Will it rain?' questions; 'forecast_3day' for a default or 3-day forecast; 'forecast_week' for a week or weekend forecast; 'forecast_tomorrow' for tomorrow's forecast; 'forecast_day_after' for the day after tomorrow.\n- location: extract the city, region or airport code if the user stated it; otherwise null.",
+      "type": "str",
+      "category": "C2",
+      "provenance": {"source_file": "spec.md", "source_lines": "14-30"}
+    },
+    {
+      "name": "OUT_OF_SCOPE_REDIRECTS",
+      "value": {
+        "historical": "Historical weather data is out of scope for this skill. Use weather archives/APIs instead.",
+        "climate": "Climate analysis or trends are out of scope for this skill. Use specialized data sources instead.",
+        "microclimate": "Hyper-local microclimate data is out of scope for this skill. Use local sensors instead.",
+        "severe_alerts": "Severe weather alerts are out of scope for this skill. Check official NWS sources instead.",
+        "aviation_marine": "Aviation and marine weather are out of scope for this skill. Use specialized services (METAR, etc.) instead."
+      },
+      "type": "dict",
+      "category": "C2",
+      "provenance": {"source_file": "spec.md", "source_lines": "24-30"}
+    },
+    {
+      "name": "MISSING_LOCATION_MESSAGE",
+      "value": "Please include a city, region, or airport code in your weather query (for example: 'weather in London' or 'forecast for ORD').",
+      "type": "str",
+      "category": "C2",
+      "provenance": {"source_file": "spec.md", "source_lines": "34"}
+    },
+    {
+      "name": "WTTR_BASE_URL",
+      "value": "https://wttr.in",
+      "type": "str",
+      "category": "C6",
+      "provenance": {"source_file": "spec.md", "source_lines": "38-49"}
+    },
+    {"name": "ALLOWED_DOMAINS", "value": ["wttr.in"], "type": "list", "category": "C6"},
+    {"name": "HTTP_TIMEOUT_SECONDS", "value": 10, "type": "int", "category": "C6"},
+    {
+      "name": "WTTR_QUERY_SUFFIXES",
+      "value": {
+        "current_summary": "?format=3",
+        "current_detailed": "?0",
+        "current_conditions": "?format=%l:+%c+%t+(feels+like+%f),+%w+wind,+%h+humidity",
+        "rain": "?format=%l:+%c+%p",
+        "forecast_3day": "",
+        "forecast_week": "?format=v2",
+        "forecast_tomorrow": "?1",
+        "forecast_day_after": "?2"
+      },
+      "type": "dict",
+      "category": "C6",
+      "provenance": {"source_file": "spec.md", "source_lines": "38-105"}
+    },
+    {
+      "name": "FORMAT_OPTION_SUFFIXES",
+      "value": {
+        "oneliner": "?format=%l:+%c+%t+%w",
+        "json": "?format=j1"
+      },
+      "type": "dict",
+      "category": "C6",
+      "provenance": {"source_file": "spec.md", "source_lines": "66-75"}
+    },
+    {
+      "name": "FORMAT_CODES",
+      "value": {
+        "%c": "Weather condition emoji",
+        "%t": "Temperature",
+        "%f": "Feels like",
+        "%w": "Wind",
+        "%h": "Humidity",
+        "%p": "Precipitation",
+        "%l": "Location"
+      },
+      "type": "dict",
+      "provenance": {"source_file": "spec.md", "source_lines": "79-85"}
+    },
+    {
+      "name": "MAX_REQUESTS_PER_RUN",
+      "value": 1,
+      "type": "int",
+      "provenance": {"source_file": "spec.md", "source_lines": "110"}
+    }
+  ]
+}

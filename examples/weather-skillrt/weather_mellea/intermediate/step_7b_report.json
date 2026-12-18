@@ -1,0 +1,16 @@
+{
+  "format_version": "1.0",
+  "checked_at": "2026-12-18T18:24:26.188825+00:00",
+  "package_path": "<compile dir>/weather_mellea",
+  "overall_verdict": "skipped",
+  "fixtures": [
+    {
+      "fixture_id": "current_weather_london",
+      "verdict": "skipped",
+      "duration_seconds": 0.07194066047668457,
+      "skipped_reason": "backend unreachable: httpx.ConnectError: [Errno 111] Connection refused",
+      "failure_message": null,
+      "failure_traceback": null
+    }
+  ]
+}

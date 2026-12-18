@@ -1,0 +1,140 @@
+{
+    "schema_version": "1.0.0",
+    "library_version": "0.3.1",
+    "started_at": "2026-12-18T18:19:25.556385+00:00",
+    "environment": {
+        "platform": "linux-x86_64",
+        "python": "3.13.5",
+        "skillrt": "0.1.0"
+    },
+    "git": {
+        "branch": "feat/runtime-neutral-spike",
+        "commit_hash": "64392cbce152f243f9b1af443f977ff07f924352"
+    },
+    "compile_args": {
+        "spec_path": "<compile dir>/spec.md",
+        "model": "aws/claude-sonnet-5-5",
+        "timeout": 4200,
+        "repair_mode": false,
+        "skip_smoke_check": false,
+        "refresh_cache": false,
+        "skill_backend": null,
+        "skill_model": null,
+        "backend": "claude",
+        "provider": null,
+        "runtime": "skillrt"
+    },
+    "compiler": {
+        "backend": "claude",
+        "version": "2.1.339 (Claude Code)",
+        "model": "aws/claude-sonnet-5-5",
+        "provider": null
+    },
+    "melleafy": {
+        "format_version": "1.0",
+        "manifest_version": "1.1.0",
+        "package_name": "weather_mellea",
+        "generated_at": "2026-12-18T00:00:00Z",
+        "melleafy_version": "4.3.2",
+        "source_runtime": "agent_skills_std",
+        "modality": "synchronous_oneshot",
+        "archetype": "D1",
+        "categories_resolved": {
+            "c1_identity": {
+                "count": 0,
+                "entries": []
+            },
+            "c2_operating_rules": {
+                "count": 2,
+                "disposition": "bundle",
+                "entries": [
+                    {
+                        "entry_id": "dep_001",
+                        "disposition": "bundle",
+                        "target": "config.py:OUT_OF_SCOPE_REDIRECTS",
+                        "description": "Scope rules: in-scope weather intents and out-of-scope redirects."
+                    },
+                    {
+                        "entry_id": "dep_002",
+                        "disposition": "bundle",
+                        "target": "config.py:MISSING_LOCATION_MESSAGE",
+                        "description": "Weather queries must include a city, region, or airport code."
+                    }
+                ]
+            },
+            "c3_user_facts": {
+                "count": 0,
+                "entries": []
+            },
+            "c4_short_term_state": {
+                "count": 0,
+                "entries": []
+            },
+            "c5_long_term_memory": {
+                "count": 0,
+                "entries": []
+            },
+            "c6_tools": {
+                "count": 4,
+                "disposition": "real_impl",
+                "entries": [
+                    {
+                        "entry_id": "dep_004",
+                        "disposition": "real_impl",
+                        "target": "tools.py:build_current_url"
+                    },
+                    {
+                        "entry_id": "dep_005",
+                        "disposition": "real_impl",
+                        "target": "tools.py:build_forecast_url"
+                    },
+                    {
+                        "entry_id": "dep_006",
+                        "disposition": "real_impl",
+                        "target": "tools.py:build_format_url"
+                    },
+                    {
+                        "entry_id": "dep_007",
+                        "disposition": "real_impl",
+                        "target": "tools.py:build_quick_url"
+                    }
+                ]
+            },
+            "c7_credentials": {
+                "count": 0,
+                "entries": []
+            },
+            "c8_runtime_environment": {
+                "count": 1,
+                "disposition": "bundle",
+                "entries": [
+                    {
+                        "entry_id": "dep_003",
+                        "disposition": "bundle",
+                        "target": "config.py:REQUIRED_BINARIES"
+                    }
+                ]
+            },
+            "c9_scheduling": {
+                "count": 0,
+                "entries": []
+            }
+        },
+        "entry_signature": "run_pipeline(user_query: str, output_format: str = 'default') -> WeatherResult",
+        "pipeline_parameters": [
+            {
+                "name": "user_query",
+                "type": "str",
+                "required": true
+            },
+            {
+                "name": "output_format",
+                "type": "str",
+                "required": false,
+                "default": "default"
+            }
+        ],
+        "declared_env_vars": []
+    },
+    "compiled_at": "2026-12-18T18:24:26.189257+00:00"
+}

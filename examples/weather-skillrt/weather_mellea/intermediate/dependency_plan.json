@@ -1,0 +1,72 @@
+{
+  "format_version": "1.0",
+  "source_runtime": "agent_skills_std",
+  "generation_mode": "auto",
+  "user_acknowledged_stubs": false,
+  "plan": [
+    {
+      "entry_id": "dep_001",
+      "category": "c2_operating_rules",
+      "disposition": "bundle",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_002", "elem_006", "elem_007"],
+      "target": "config.py:OUT_OF_SCOPE_REDIRECTS"
+    },
+    {
+      "entry_id": "dep_002",
+      "category": "c2_operating_rules",
+      "disposition": "bundle",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_008"],
+      "target": "config.py:MISSING_LOCATION_MESSAGE"
+    },
+    {
+      "entry_id": "dep_003",
+      "category": "c8_runtime_environment",
+      "disposition": "bundle",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_003"],
+      "target": "config.py:REQUIRED_BINARIES"
+    },
+    {
+      "entry_id": "dep_004",
+      "category": "c6_tools",
+      "disposition": "real_impl",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_009", "elem_019"],
+      "target": "tools.py:build_current_url",
+      "subtype": "http",
+      "prerequisites": ["curl binary on PATH", "HTTP access to wttr.in"]
+    },
+    {
+      "entry_id": "dep_005",
+      "category": "c6_tools",
+      "disposition": "real_impl",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_010", "elem_015"],
+      "target": "tools.py:build_forecast_url",
+      "subtype": "http",
+      "prerequisites": ["curl binary on PATH", "HTTP access to wttr.in"]
+    },
+    {
+      "entry_id": "dep_006",
+      "category": "c6_tools",
+      "disposition": "real_impl",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_011"],
+      "target": "tools.py:build_format_url",
+      "subtype": "http",
+      "prerequisites": ["curl binary on PATH", "HTTP access to wttr.in"]
+    },
+    {
+      "entry_id": "dep_007",
+      "category": "c6_tools",
+      "disposition": "real_impl",
+      "source_of_decision": "auto",
+      "source_elements": ["elem_013", "elem_014"],
+      "target": "tools.py:build_quick_url",
+      "subtype": "http",
+      "prerequisites": ["curl binary on PATH", "HTTP access to wttr.in"]
+    }
+  ]
+}

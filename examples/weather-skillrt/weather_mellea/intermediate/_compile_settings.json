@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Write(<compile dir>/weather_mellea/config.py)",
+      "Edit(<compile dir>/weather_mellea/config.py)",
+      "Write(<compile dir>/weather_mellea/fixtures/**)",
+      "Edit(<compile dir>/weather_mellea/fixtures/**)"
+    ]
+  }
+}

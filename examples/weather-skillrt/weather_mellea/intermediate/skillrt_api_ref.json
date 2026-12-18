@@ -1,0 +1,125 @@
+{
+  "format_version": "1.0",
+  "runtime": "skillrt",
+  "skillrt_version": "0.1.0",
+  "grounding_unavailable": false,
+  "modules": {
+    "skillrt.backends.model_options": {
+      "ModelOption": {
+        "signature": "ModelOption()"
+      }
+    },
+    "skillrt.stdlib.requirements": {
+      "Any": {
+        "signature": "Any(*args, **kwargs)"
+      },
+      "Callable": {
+        "signature": "Callable(*args, **kwargs)"
+      },
+      "ModelOutputThunk": {
+        "signature": "ModelOutputThunk(value: 'Optional[str]')"
+      },
+      "Optional": {
+        "signature": "Optional(*args, **kwds)"
+      },
+      "Requirement": {
+        "signature": "Requirement(description: 'Optional[str]' = None, validation_fn: 'Optional[Callable[[SimpleContext], ValidationResult]]' = None, *, output_to_bool: 'Optional[Callable[[Any], bool]]' = <function default_output_to_bool at 0x7f6ec4e44360>, check_only: 'bool' = False, chunking: 'Any' = None)"
+      },
+      "SimpleContext": {
+        "signature": "SimpleContext(outputs: 'List[ModelOutputThunk]' = <factory>) -> None"
+      },
+      "ValidationResult": {
+        "signature": "ValidationResult(result: 'bool', reason: 'Optional[str]' = None, error: 'Optional[BaseException]' = None) -> None"
+      },
+      "check": {
+        "signature": "check(*args: 'Any', **kwargs: 'Any') -> 'Requirement'"
+      },
+      "default_output_to_bool": {
+        "signature": "default_output_to_bool(x: 'Any') -> 'bool'"
+      },
+      "req": {
+        "signature": "req(*args: 'Any', **kwargs: 'Any') -> 'Requirement'"
+      },
+      "reqify": {
+        "signature": "reqify(r: 'Any') -> 'Requirement'"
+      },
+      "simple_validate": {
+        "signature": "simple_validate(fn: 'Callable[[str], Any]', *, reason: 'Optional[str]' = None) -> 'Callable[[SimpleContext], ValidationResult]'"
+      }
+    },
+    "skillrt.stdlib.sampling": {
+      "Any": {
+        "signature": "Any(*args, **kwargs)"
+      },
+      "Failure": {
+        "signature": "Failure(*args, **kwargs)"
+      },
+      "Instruction": {
+        "signature": "Instruction(description: 'Optional[str]', requirements: 'List[Any]' = <factory>, icl_examples: 'List[str]' = <factory>, grounding_context: 'Dict[str, str]' = <factory>, prefix: 'Optional[str]' = None, output_prefix: 'Optional[str]' = None, repair: 'Optional[str]' = None) -> None"
+      },
+      "List": {
+        "signature": "List(*args, **kwargs)"
+      },
+      "Optional": {
+        "signature": "Optional(*args, **kwds)"
+      },
+      "RejectionSamplingStrategy": {
+        "signature": "RejectionSamplingStrategy(*, loop_budget: 'int' = 1, concurrency_budget: 'int' = 1, requirements: 'Optional[List[Any]]' = None)"
+      },
+      "RepairTemplateStrategy": {
+        "signature": "RepairTemplateStrategy(*, loop_budget: 'int' = 1, concurrency_budget: 'int' = 1, requirements: 'Optional[List[Any]]' = None)"
+      },
+      "Sequence": {
+        "signature": "Sequence(*args, **kwargs)"
+      },
+      "Tuple": {
+        "signature": "Tuple(*args, **kwargs)"
+      },
+      "ValidationResult": {
+        "signature": "ValidationResult(result: 'bool', reason: 'Optional[str]' = None, error: 'Optional[BaseException]' = None) -> None"
+      }
+    }
+  },
+  "top_level_exports": [
+    "Session",
+    "__version__",
+    "generative",
+    "start_session"
+  ],
+  "forbidden_param_names": [
+    "f_args",
+    "f_kwargs",
+    "m",
+    "context",
+    "backend",
+    "model_options",
+    "strategy",
+    "precondition_requirements",
+    "requirements"
+  ],
+  "unsupported": {
+    "session_methods": [
+      "query",
+      "transform",
+      "chat",
+      "react",
+      "validate",
+      "avalidate",
+      "ainstruct",
+      "aact",
+      "achat",
+      "aquery",
+      "atransform"
+    ],
+    "instruct_kwargs": [
+      "return_sampling_results",
+      "tool_calls",
+      "images",
+      "audio"
+    ],
+    "generative_kwargs": [
+      "precondition_requirements"
+    ]
+  },
+  "compatibility": []
+}

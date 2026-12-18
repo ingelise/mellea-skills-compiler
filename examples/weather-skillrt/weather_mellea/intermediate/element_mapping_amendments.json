@@ -1,0 +1,13 @@
+{
+  "format_version": "1.0",
+  "amendments": [
+    {"mapping_id": "map_009", "element_id": "elem_009", "entry_id": "dep_004", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_010", "element_id": "elem_010", "entry_id": "dep_005", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_011", "element_id": "elem_011", "entry_id": "dep_006", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_013", "element_id": "elem_013", "entry_id": "dep_007", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_014", "element_id": "elem_014", "entry_id": "dep_007", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_015", "element_id": "elem_015", "entry_id": "dep_005", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"},
+    {"mapping_id": "map_019", "element_id": "elem_019", "entry_id": "dep_004", "disposition": "real_impl", "field": "final_target_file", "from": "pending_step_2.5", "to": "tools.py"}
+  ],
+  "removed": []
+}

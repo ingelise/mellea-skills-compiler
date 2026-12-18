@@ -101,6 +101,9 @@ class OpenAITransport:
                 "json_schema": {
                     "name": schema.get("title", "response"),
                     "schema": schema,
+                    # Mellea sends strict=true; without it a real model constrains its
+                    # output differently (seen: a different query type for the same input).
+                    "strict": True,
                 },
             }
         response = self._client.post(f"{self.base_url}/chat/completions", json=body)

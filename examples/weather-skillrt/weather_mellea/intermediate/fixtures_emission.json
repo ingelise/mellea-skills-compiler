@@ -1,0 +1,45 @@
+{
+  "fixtures": [
+    {
+      "id": "current_weather_london",
+      "description": "General current-weather question with an explicit city — classified in scope, builds the rich current-conditions wttr.in URL for London and returns status ok (C2 scope rule, C6 curl template, C8 curl/backend).",
+      "inputs": {"user_query": "What's the weather like in London right now?", "output_format": "default"}
+    },
+    {
+      "id": "rain_check_airport_code",
+      "description": "Rain question that names an airport code — location ORD is accepted as-is and the precipitation template is used (C2 location rule, C6 airport-code support).",
+      "inputs": {"user_query": "Will it rain at ORD this afternoon?", "output_format": "default"}
+    },
+    {
+      "id": "week_forecast_new_york",
+      "description": "Week forecast for a multi-word city — location is URL-encoded as New+York and the format=v2 template is used (C2, C6).",
+      "inputs": {"user_query": "Give me the weather forecast for the week in New York", "output_format": "default"}
+    },
+    {
+      "id": "json_output_tokyo",
+      "description": "Temperature request with JSON output requested — uses the format=j1 option template for Tokyo (C6 format options, C8).",
+      "inputs": {"user_query": "Temperature in Tokyo", "output_format": "json"}
+    },
+    {
+      "id": "missing_location",
+      "description": "Weather question with no city, region or airport code — pipeline must ask for a location and make no wttr.in request (C2 location rule).",
+      "inputs": {"user_query": "What's the weather?", "output_format": "default"}
+    },
+    {
+      "id": "out_of_scope_historical",
+      "description": "Request for historical weather data — declined as out of scope with a pointer to weather archives; no tool call (C2 When-NOT-to-use rule).",
+      "inputs": {"user_query": "What was the weather in Paris on 1 March 2015?", "output_format": "default"}
+    },
+    {
+      "id": "out_of_scope_severe_alerts",
+      "description": "Request about tornado warnings — declined as out of scope with a pointer to official NWS sources; no tool call (C2 When-NOT-to-use rule).",
+      "inputs": {"user_query": "Are there any tornado warnings for Oklahoma City right now?", "output_format": "default"}
+    },
+    {
+      "id": "edge_empty_query",
+      "description": "Structural edge case: empty query string — returns missing_location without invoking the model or the network (C2).",
+      "inputs": {"user_query": "", "output_format": "default"}
+    }
+  ],
+  "coverage_doc": "Fixture coverage:\n  C2 Operating rules (scope, location rule): all fixtures\n  C6 Tools (wttr.in curl templates): current_weather_london, rain_check_airport_code, week_forecast_new_york, json_output_tokyo\n  C8 Runtime environment (curl binary, backend/model): current_weather_london, rain_check_airport_code, week_forecast_new_york, json_output_tokyo\n  Out-of-scope / no-tool paths: out_of_scope_historical, out_of_scope_severe_alerts, missing_location, edge_empty_query"
+}

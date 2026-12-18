@@ -1,0 +1,25 @@
+dependencies:
+  - entry_id: dep_003
+    category: c8_runtime_environment
+    disposition: bundle
+    target: config.py:REQUIRED_BINARIES
+  - entry_id: dep_004
+    category: c6_tools
+    disposition: real_impl
+    target: tools.py:build_current_url
+    prerequisites: ["curl binary on PATH", "HTTP access to wttr.in"]
+  - entry_id: dep_005
+    category: c6_tools
+    disposition: real_impl
+    target: tools.py:build_forecast_url
+    prerequisites: ["curl binary on PATH", "HTTP access to wttr.in"]
+  - entry_id: dep_006
+    category: c6_tools
+    disposition: real_impl
+    target: tools.py:build_format_url
+    prerequisites: ["curl binary on PATH", "HTTP access to wttr.in"]
+  - entry_id: dep_007
+    category: c6_tools
+    disposition: real_impl
+    target: tools.py:build_quick_url
+    prerequisites: ["curl binary on PATH", "HTTP access to wttr.in"]

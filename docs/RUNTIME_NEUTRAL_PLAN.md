@@ -57,3 +57,7 @@ Mellea stays supported as one runtime among others.
 ## Out of scope for the spike
 
 Agent-loop SDKs, constrained-decoding libraries, TypeScript emission, BAML, Open Agent Spec. Revisit after option B is justified.
+
+## Follow-ups after step 7
+
+Packaging skillrt as its own distribution, a real compile and real-model runs, and a real install without `mellea` are done on this branch; see [STEP8_FOLLOWUPS_REPORT.md](STEP8_FOLLOWUPS_REPORT.md). Still open: publishing `skillrt` to an index, `ai-atlas-nexus` making `mellea` optional upstream, and Guardian with a real Guardian model.
