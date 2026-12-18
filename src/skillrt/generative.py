@@ -103,6 +103,9 @@ class GenerativeSlot:
             arguments_text=arguments_text,
             requirements=reqs,
         )
+        if arguments:
+            # Mellea validates argument preconditions first; with none, that is an empty round.
+            m._emit_validation([])
         thunk = m.act(
             call,
             reqs if strategy is not None else None,

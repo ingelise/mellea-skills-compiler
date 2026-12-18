@@ -14,6 +14,7 @@ class FakeOllama:
     def __init__(self) -> None:
         self.requests: List[Dict[str, Any]] = []
         self.replies: List[str] = []
+        self.responder = None  # optional callable(request_body) -> reply text
         self._server = HTTPServer(("127.0.0.1", 0), self._handler())
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -53,7 +54,10 @@ class FakeOllama:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if self.path.startswith("/api/chat"):
                     outer.requests.append(body)
-                    content = outer.replies.pop(0) if outer.replies else "yes"
+                    if outer.responder is not None:
+                        content = outer.responder(body)
+                    else:
+                        content = outer.replies.pop(0) if outer.replies else "yes"
                     self._send(
                         {
                             "model": body.get("model"),

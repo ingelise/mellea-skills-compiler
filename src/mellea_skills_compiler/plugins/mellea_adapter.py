@@ -211,11 +211,24 @@ def event_from_payload(kind: EventKind, payload: Any) -> LLMEvent:
     if kind == EventKind.VALIDATION:
         return LLMEvent(
             **common,
-            passed=getattr(payload, "passed", None),
-            reason=getattr(payload, "reason", ""),
+            # Real Mellea payloads carry ``all_validations_passed`` and ``results``;
+            # ``passed`` and ``reason`` are kept for older payload shapes.
+            passed=getattr(payload, "passed", None)
+            if getattr(payload, "passed", None) is not None
+            else getattr(payload, "all_validations_passed", None),
+            reason=getattr(payload, "reason", None) or _validation_reason(payload),
         )
 
     raise ValueError(f"Unsupported event kind: {kind}")
+
+
+def _validation_reason(payload: Any) -> str:
+    """Reasons of the failed validations in a ``validation_post_check`` payload."""
+    reasons = []
+    for result in getattr(payload, "results", None) or []:
+        if not bool(result) and getattr(result, "reason", None):
+            reasons.append(str(result.reason))
+    return "; ".join(reasons)
 
 
 # ── Event result → Mellea ───────────────────────────────────────────────────

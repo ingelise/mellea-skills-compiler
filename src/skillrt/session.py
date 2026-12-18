@@ -180,17 +180,22 @@ class Session:
                 ),
                 ctx,
             )
-            self._bus.emit(
-                LLMEvent(
-                    EventKind.VALIDATION,
-                    session_id=self.session_id,
-                    request_id=request_id,
-                    passed=bool(result),
-                    reason=result.reason or "",
-                )
-            )
             results.append((r, result))
+        self._emit_validation([res for _, res in results], request_id)
         return results
+
+    def _emit_validation(self, results: List[ValidationResult], request_id: str = "") -> None:
+        """One event per validation round, like Mellea's ``validation_post_check``."""
+        failed = [res for res in results if not bool(res)]
+        self._bus.emit(
+            LLMEvent(
+                EventKind.VALIDATION,
+                session_id=self.session_id,
+                request_id=request_id,
+                passed=not failed,
+                reason="; ".join(res.reason for res in failed if res.reason),
+            )
+        )
 
     def _judge(
         self, requirement: Requirement, output: str, options: Dict[str, Any], request_id: str
