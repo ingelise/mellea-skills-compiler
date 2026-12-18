@@ -1,4 +1,5 @@
 import importlib
+import json
 import re
 import shutil
 import sys
@@ -116,6 +117,20 @@ def load_skill_pipeline(pipeline_dir: Path):
 
 
 # ── Load Fixtures ────────────────────────────────────────────────
+def detect_package_runtime(pipeline_dir: Path) -> Optional[str]:
+    """Runtime a compiled package was built for ("mellea" or "skillrt"), if recorded.
+
+    Read from ``intermediate/runtime_directive.json``, which the compiler writes.
+    Returns None when the file is absent or has no valid ``runtime`` (older packages).
+    """
+    path = Path(pipeline_dir) / "intermediate" / "runtime_directive.json"
+    try:
+        value = json.loads(path.read_text()).get("runtime")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if value in ("mellea", "skillrt") else None
+
+
 def load_fixtures(pipeline_dir: Path) -> List[Fixture]:
     """Load fixtures from the skill's fixtures/ directory.
 

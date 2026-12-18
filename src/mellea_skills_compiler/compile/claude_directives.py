@@ -100,8 +100,53 @@ def write_compile_settings(intermediate_dir: Path, package_dir: Path) -> Path:
     return path
 
 
+_RUNTIME_DIRECTIVE_FILES = {"skillrt": "runtime_skillrt_directive.md"}
+
+
+def _resolve_data_file(name: str) -> Path:
+    """Locate ``.claude/data/<name>`` next to the package, falling back to the CWD."""
+    anchored = Path(__file__).resolve().parents[3] / ".claude" / "data" / name
+    return anchored if anchored.exists() else Path(".claude/data") / name
+
+
+def runtime_overlay(runtime: str) -> str:
+    """Extra instructions for the code-writing model when targeting ``runtime``.
+
+    Empty for Mellea (the step files already describe it). For skillrt it is the
+    directive in ``.claude/data/runtime_skillrt_directive.md`` with the pin, grounding
+    file name and unsupported lists filled in from the code, so it cannot drift from it.
+    """
+    runtime = getattr(runtime, "value", runtime)
+    filename = _RUNTIME_DIRECTIVE_FILES.get(runtime)
+    if filename is None:
+        return ""
+    from mellea_skills_compiler.compile.grounding import SKILLRT_API_REF_FILENAME
+    from mellea_skills_compiler.constants import SKILLRT_PIN
+    from skillrt import support
+
+    def names(values) -> str:
+        return ", ".join(f"`{v}`" for v in values)
+
+    return _resolve_data_file(filename).read_text().format(
+        api_ref=SKILLRT_API_REF_FILENAME,
+        pin=SKILLRT_PIN,
+        unsupported_session_methods=names(support.UNSUPPORTED_SESSION_METHODS),
+        unsupported_instruct_kwargs=names(support.UNSUPPORTED_INSTRUCT_KWARGS),
+        unsupported_generative_kwargs=names(support.UNSUPPORTED_GENERATIVE_KWARGS),
+    )
+
+
+def _with_overlay(prompt: str, runtime: str) -> str:
+    overlay = runtime_overlay(runtime)
+    return f"{prompt}\n\n{overlay}" if overlay else prompt
+
+
 def write_runtime_directive(
-    intermediate_dir: Path, backend: str, model_id: str, source: str
+    intermediate_dir: Path,
+    backend: str,
+    model_id: str,
+    source: str,
+    runtime: str = "mellea",
 ) -> Path:
     """Save the chosen backend and model_id alongside the package.
 
@@ -114,6 +159,7 @@ def write_runtime_directive(
         "backend": backend,
         "model_id": model_id,
         "source": source,
+        "runtime": getattr(runtime, "value", runtime),
     }
     path = intermediate_dir / "runtime_directive.json"
     path.write_text(json.dumps(payload, indent=2))
@@ -121,7 +167,11 @@ def write_runtime_directive(
 
 
 def build_system_prompt(
-    backend: str, model_id: str, source: str, mellea_package_dir: Path
+    backend: str,
+    model_id: str,
+    source: str,
+    mellea_package_dir: Path,
+    runtime: str = "mellea",
 ) -> str:
     """Assemble the instruction string passed to the mellea-fy slash command.
 
@@ -140,7 +190,7 @@ def build_system_prompt(
     wrapper_rendered_lines = "\n".join(
         f"  - {mellea_package_dir}/{p}" for p in _WRAPPER_RENDERED_PATHS
     )
-    return (
+    return _with_overlay(
         "Run the complete pipeline (Steps 0 through 7) autonomously from start to finish. "
         "Do NOT pause between steps, do NOT ask for user confirmation to proceed, and do NOT stop "
         "after any individual step completes. Invoke each sub-command in sequence and continue "
@@ -163,7 +213,8 @@ def build_system_prompt(
         f"  MODEL_ID = {model_id!r}\n"
         f"Do not invent alternative values, and do not omit either constant. "
         f"The post-compile lint will verify config.py against the recorded values "
-        f"at {mellea_package_dir}/intermediate/runtime_directive.json."
+        f"at {mellea_package_dir}/intermediate/runtime_directive.json.",
+        runtime,
     )
 
 
@@ -174,6 +225,7 @@ def build_pi_system_prompt(
     mellea_package_dir: Path,
     prompts_dir: Path,
     schemas_dir: Path,
+    runtime: str = "mellea",
 ) -> str:
     """Same directive as `build_system_prompt`, worded for pi.
 
@@ -188,7 +240,7 @@ def build_pi_system_prompt(
     wrapper_rendered_lines = "\n".join(
         f"  - {mellea_package_dir}/{p}" for p in _WRAPPER_RENDERED_PATHS
     )
-    return (
+    return _with_overlay(
         "Run the complete pipeline (Steps 0 through 7) autonomously from start to finish. "
         "Do NOT pause between steps, do NOT ask for user confirmation to proceed, and do NOT stop "
         "after any individual step completes.\n\n"
@@ -229,5 +281,6 @@ def build_pi_system_prompt(
         f"  MODEL_ID = {model_id!r}\n"
         f"Do not invent alternative values, and do not omit either constant. "
         f"The post-compile lint will verify config.py against the recorded values "
-        f"at {mellea_package_dir}/intermediate/runtime_directive.json."
+        f"at {mellea_package_dir}/intermediate/runtime_directive.json.",
+        runtime,
     )

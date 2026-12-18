@@ -105,3 +105,21 @@ def test_hardcoded_pin_regex_detects_variants(snippet):
 )
 def test_hardcoded_pin_regex_ignores_non_pins(snippet):
     assert not HARDCODED_PIN_RE.search(snippet), snippet
+
+
+def test_every_runtime_has_a_pin():
+    from mellea_skills_compiler.constants import pin_for
+    from mellea_skills_compiler.enums import Runtime
+
+    for runtime in Runtime:
+        assert pin_for(runtime)
+
+
+def test_skillrt_pin_matches_pyproject_runtime_dependencies():
+    """skillrt ships inside this distribution, so its pin is checked against the shipped version."""
+    import skillrt
+    from packaging.requirements import Requirement
+
+    from mellea_skills_compiler.constants import SKILLRT_PIN
+
+    assert skillrt.__version__ in Requirement(SKILLRT_PIN).specifier

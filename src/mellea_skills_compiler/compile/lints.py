@@ -3123,7 +3123,176 @@ def lint_melleafy_manifest(package_dir: Path) -> LintResult:
 # ─── Runner ───
 
 
-ALL_LINTS: Tuple[Callable[[Path], LintResult], ...] = (
+# ─── skillrt pack ───
+#
+# Packages compiled for skillrt import ``skillrt`` (never ``mellea``) and may only use the
+# Tier 1 API that skillrt implements (see ``skillrt.support``).
+
+_SKILLRT_API_REF = "skillrt_api_ref.json"
+
+
+def _load_known_modules(package_dir: Path, api_ref_filename: str) -> Optional[Set[str]]:
+    """Module paths from ``intermediate/<api_ref_filename>``, or None when unusable."""
+    api_ref_path = package_dir / "intermediate" / api_ref_filename
+    if not api_ref_path.exists():
+        return None
+    try:
+        data = json.loads(api_ref_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("grounding_unavailable", False):
+        return None
+    modules = data.get("modules")
+    if not isinstance(modules, dict):
+        return None
+    return {k for k in modules if isinstance(k, str)}
+
+
+def _package_py_files(package_dir: Path) -> List[Path]:
+    return [
+        p
+        for p in sorted(package_dir.rglob("*.py"))
+        if not _is_skipped_path(p.relative_to(package_dir).as_posix())
+    ]
+
+
+def lint_skillrt_import_soundness(package_dir: Path) -> LintResult:
+    """No ``mellea`` imports; every ``skillrt.*`` import path must exist in the grounding."""
+    result = LintResult(lint_id="import-soundness", verdict="pass")
+    known = _load_known_modules(package_dir, _SKILLRT_API_REF)
+    py_files = _package_py_files(package_dir)
+    result.files_checked = len(py_files)
+
+    for py_file in py_files:
+        rel = py_file.relative_to(package_dir).as_posix()
+        try:
+            tree = ast.parse(py_file.read_text(), filename=str(py_file))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] if node.level == 0 else []
+            elif isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            else:
+                continue
+            for name in names:
+                root = name.split(".")[0]
+                if root == "mellea":
+                    result.failures.append(
+                        LintFailure(
+                            file=rel,
+                            line=getattr(node, "lineno", None),
+                            column=_col_offset_to_schema(node),
+                            message=(
+                                f"`{name}` imports Mellea, but this package is compiled for "
+                                f"skillrt. Import the same symbol from `skillrt` "
+                                f"(e.g. `from skillrt import start_session, generative`)."
+                            ),
+                            rule_ref="Rule 4-2 (import-soundness) — skillrt runtime",
+                        )
+                    )
+                elif root == "skillrt" and name != "skillrt" and known is not None:
+                    if name not in known:
+                        result.failures.append(
+                            LintFailure(
+                                file=rel,
+                                line=getattr(node, "lineno", None),
+                                column=_col_offset_to_schema(node),
+                                message=(
+                                    f"`{name}` is not a module path in "
+                                    f"intermediate/{_SKILLRT_API_REF}:.modules."
+                                ),
+                                rule_ref="Rule 4-2 (import-soundness) — skillrt runtime",
+                            )
+                        )
+    if known is None and not result.failures:
+        result.verdict = "skipped"
+        result.skipped_reason = (
+            f"intermediate/{_SKILLRT_API_REF} absent, malformed, or marked "
+            "grounding_unavailable=true (the no-mellea-imports check found nothing)"
+        )
+        return result
+    if result.failures:
+        result.verdict = "fail"
+    return result
+
+
+def _session_names(tree: ast.AST) -> Set[str]:
+    """Names bound to a session: ``m`` plus ``with start_session(...) as X``."""
+    names = {"m"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if _is_start_session_call(item.context_expr) and isinstance(
+                    item.optional_vars, ast.Name
+                ):
+                    names.add(item.optional_vars.id)
+        elif isinstance(node, ast.Assign) and _is_start_session_call(node.value):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return names
+
+
+def _is_falsy_literal(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and not node.value
+
+
+def lint_skillrt_unsupported_api(package_dir: Path) -> LintResult:
+    """Reject Mellea features skillrt does not implement (Tier 2)."""
+    from skillrt import support
+
+    result = LintResult(lint_id="skillrt-unsupported-api", verdict="pass")
+    py_files = _package_py_files(package_dir)
+    result.files_checked = len(py_files)
+
+    def fail(rel: str, node: ast.AST, message: str) -> None:
+        result.failures.append(
+            LintFailure(
+                file=rel,
+                line=getattr(node, "lineno", None),
+                column=_col_offset_to_schema(node),
+                message=message,
+                rule_ref="skillrt-unsupported-api",
+            )
+        )
+
+    for py_file in py_files:
+        rel = py_file.relative_to(package_dir).as_posix()
+        try:
+            tree = ast.parse(py_file.read_text(), filename=str(py_file))
+        except SyntaxError:
+            continue
+        sessions = _session_names(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id in sessions
+                and func.attr in support.UNSUPPORTED_SESSION_METHODS
+            ):
+                fail(
+                    rel,
+                    node,
+                    f"`{func.value.id}.{func.attr}(...)` is not implemented by skillrt. "
+                    f"Use `.instruct(...)` or a `@generative` slot instead.",
+                )
+            if isinstance(func, ast.Attribute) and func.attr == "instruct":
+                for kw in node.keywords:
+                    if kw.arg in support.UNSUPPORTED_INSTRUCT_KWARGS and not _is_falsy_literal(kw.value):
+                        fail(rel, node, f"`instruct({kw.arg}=...)` is not implemented by skillrt.")
+            for kw in node.keywords:
+                if kw.arg in support.UNSUPPORTED_GENERATIVE_KWARGS and not _is_falsy_literal(kw.value):
+                    fail(rel, node, f"`{kw.arg}=...` is not implemented by skillrt.")
+
+    if result.failures:
+        result.verdict = "fail"
+    return result
+
+
+_SHARED_LINTS_BEFORE_IMPORTS: Tuple[Callable[[Path], LintResult], ...] = (
     lint_fixtures_loader_contract,
     lint_fixture_data_files_exist,
     lint_pyproject_package_discovery,
@@ -3141,14 +3310,35 @@ ALL_LINTS: Tuple[Callable[[Path], LintResult], ...] = (
     lint_prefix_persona,
     lint_parseable,
     lint_melleafy_manifest,
-    lint_import_soundness,
+)
+_SHARED_LINTS_AFTER_IMPORTS: Tuple[Callable[[Path], LintResult], ...] = (
     lint_import_side_effects,
 )
 
+# Runtime-specific lints sit between the two shared groups, where ``import-soundness`` always was.
+MELLEA_LINTS: Tuple[Callable[[Path], LintResult], ...] = (lint_import_soundness,)
+SKILLRT_LINTS: Tuple[Callable[[Path], LintResult], ...] = (
+    lint_skillrt_import_soundness,
+    lint_skillrt_unsupported_api,
+)
 
-def run_lints(package_dir: Path) -> LintRunResult:
-    """Run all implemented Step 7 structural lints; write step_7_report.json."""
-    results: List[LintResult] = [lint_fn(package_dir) for lint_fn in ALL_LINTS]
+
+def lints_for(runtime: Any = "mellea") -> Tuple[Callable[[Path], LintResult], ...]:
+    """Lint pack for ``runtime`` (a ``Runtime`` or its value): shared lints plus its own."""
+    value = getattr(runtime, "value", runtime)
+    packs = {"mellea": MELLEA_LINTS, "skillrt": SKILLRT_LINTS}
+    if value not in packs:
+        raise ValueError(f"unknown runtime {value!r}; expected one of {sorted(packs)}")
+    return _SHARED_LINTS_BEFORE_IMPORTS + packs[value] + _SHARED_LINTS_AFTER_IMPORTS
+
+
+# The default (Mellea) pack, in its historical order.
+ALL_LINTS: Tuple[Callable[[Path], LintResult], ...] = lints_for("mellea")
+
+
+def run_lints(package_dir: Path, runtime: Any = "mellea") -> LintRunResult:
+    """Run the Step 7 structural lints for ``runtime``; write step_7_report.json."""
+    results: List[LintResult] = [lint_fn(package_dir) for lint_fn in lints_for(runtime)]
     overall = "fail" if any(r.verdict == "fail" for r in results) else "pass"
     run_result = LintRunResult(
         overall_verdict=overall,

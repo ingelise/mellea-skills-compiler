@@ -19,12 +19,14 @@ from mellea_skills_compiler.compile.claude_directives import (
 )
 from mellea_skills_compiler.compile.grounding import (
     write_mellea_api_ref,
+    write_skillrt_api_ref,
     write_mellea_doc_index,
 )
 from mellea_skills_compiler.compile.metadata import CompileMetadata
 from mellea_skills_compiler.compile.writers.renderer import render_writers
-from mellea_skills_compiler.enums import SpecFileFormat
+from mellea_skills_compiler.enums import Runtime, SpecFileFormat
 from mellea_skills_compiler.toolkit.file_utils import (
+    detect_package_runtime,
     mirror_dir_contents_to_target,
     parse_spec_file,
 )
@@ -134,14 +136,26 @@ def _derive_mellea_package_name(spec_path: Path, frontmatter: Optional[Dict]) ->
     return f"{name}_mellea"
 
 
-def validate(package_dir: Path, *, no_run: bool, all_fixtures: bool) -> None:
-    """Shared implementation for the validate command and the compile auto-chain."""
+def validate(
+    package_dir: Path,
+    *,
+    no_run: bool,
+    all_fixtures: bool,
+    runtime: Optional[Runtime] = None,
+) -> None:
+    """Shared implementation for the validate command and the compile auto-chain.
+
+    ``runtime`` selects the lint pack; when None it is read from the package's
+    ``runtime_directive.json`` (default Mellea).
+    """
     if not package_dir.exists() or not package_dir.is_dir():
         raise Exception(f"Package directory does not exist: {package_dir}")
 
     from mellea_skills_compiler.compile.lints import run_lints
 
-    lint_result = run_lints(package_dir)
+    if runtime is None:
+        runtime = Runtime(detect_package_runtime(package_dir) or "mellea")
+    lint_result = run_lints(package_dir, runtime)
     if lint_result.failed:
         for lint in lint_result.lints:
             if lint.verdict != "fail":
@@ -204,6 +218,7 @@ def compile(
     skill_model: Optional[str] = None,
     backend: str = "claude",
     provider: Optional[str] = None,
+    runtime: Runtime = Runtime.MELLEA,
 ) -> None:
     """Compile an agent specification into a Mellea skill package.
 
@@ -246,6 +261,9 @@ def compile(
             *compilation* backend when it supports provider selection
             (pi-only currently, e.g. "anthropic", "ollama"). Ignored by
             backends that don't support it. Defaults to None.
+        runtime (Runtime, optional): Runtime the compiled package targets. ``Runtime.MELLEA``
+            (default) generates Mellea code; ``Runtime.SKILLRT`` generates code that imports
+            ``skillrt`` and needs no ``mellea`` install.
 
     Raises:
         RuntimeError: If the requested backend is unavailable or if compilation
@@ -356,8 +374,11 @@ def compile(
     # to verifying the files exist and consuming them.
     intermediate_dir = mellea_package_dir / "intermediate"
     try:
-        write_mellea_api_ref(intermediate_dir, refresh=refresh_cache)
-        write_mellea_doc_index(intermediate_dir, refresh=refresh_cache)
+        if runtime == Runtime.SKILLRT:
+            write_skillrt_api_ref(intermediate_dir, refresh=refresh_cache)
+        else:
+            write_mellea_api_ref(intermediate_dir, refresh=refresh_cache)
+            write_mellea_doc_index(intermediate_dir, refresh=refresh_cache)
     except Exception as exc:
         LOGGER.warning(
             "Grounding generation failed: %s. mellea-fy will fall back.", exc
@@ -377,7 +398,11 @@ def compile(
     )
     try:
         write_runtime_directive(
-            intermediate_dir, chosen_backend, chosen_model_id, defaults_source
+            intermediate_dir,
+            chosen_backend,
+            chosen_model_id,
+            defaults_source,
+            runtime,
         )
     except Exception as exc:
         LOGGER.warning(
@@ -399,6 +424,7 @@ def compile(
         defaults_source=defaults_source,
         refresh_cache=refresh_cache,
         provider=provider,
+        runtime=runtime.value,
     )
 
     result: CompilationResult = backend_impl.compile(context)
@@ -421,7 +447,12 @@ def compile(
         render_writers(mellea_dir, enforce=True)
 
         # Run structural lints and optional smoke-check tests
-        validate(mellea_dir, no_run=skip_smoke_check, all_fixtures=False)
+        validate(
+            mellea_dir,
+            no_run=skip_smoke_check,
+            all_fixtures=False,
+            runtime=runtime,
+        )
     except Exception as e:
         raise RuntimeError(
             f"Compilation failed with backend '{backend}': {str(e)}"

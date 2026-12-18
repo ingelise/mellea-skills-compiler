@@ -70,6 +70,7 @@ _PIPELINE_WRITTEN_PATHS: tuple[str, ...] = (
     "intermediate/runtime_directive.json",
     "intermediate/mellea_api_ref.json",
     "intermediate/mellea_doc_index.json",
+    "intermediate/skillrt_api_ref.json",
 )
 
 # What `pi auth check --json` reasons usually mean (pi 1.2.0).
@@ -207,6 +208,7 @@ class PiBackend:
                 package_dir,
                 prompts_dir,
                 Path(".claude/schemas").resolve(),
+                context.runtime,
             )
 
             pi_argv = self._build_pi_argv(

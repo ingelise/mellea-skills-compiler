@@ -38,6 +38,13 @@ CACHE_DIR = Path.home() / ".cache" / "mellea-skills-compiler"
 # requirements, plotting requirements, RAG requirements, context compactor)
 # so the LLM compile phase grounds against their real signatures rather than
 # hallucinating.
+# skillrt equivalents: the same sub-module paths, but only what skillrt implements.
+SKILLRT_CORE_MODULES = {
+    "skillrt.stdlib.requirements",
+    "skillrt.stdlib.sampling",
+    "skillrt.backends.model_options",
+}
+
 CORE_MODULES = {
     "mellea.stdlib.requirements",
     "mellea.stdlib.sampling",
@@ -167,23 +174,24 @@ def _load_dependency_plan_targets(intermediate_dir: Path) -> set[str]:
     return targets
 
 
-def _introspect_mellea(referenced_modules: set[str]) -> dict[str, dict[str, Any]]:
-    """Walk the installed `mellea` package and collect public callable signatures.
+def _introspect_package(
+    root: str, core_modules: set[str], referenced_modules: set[str]
+) -> dict[str, dict[str, Any]]:
+    """Walk the installed package ``root`` and collect public callable signatures.
 
-    Restricted to the union of CORE_MODULES and `referenced_modules` (from
+    Restricted to the union of ``core_modules`` and ``referenced_modules`` (from
     dependency_plan.json). Modules that fail to import or symbols that resolve
     to objects without inspectable signatures are skipped silently.
     """
     try:
-        mellea_pkg = importlib.import_module("mellea")
+        pkg = importlib.import_module(root)
     except ImportError:
         return {}
 
-    all_mellea = {
-        m.name
-        for m in pkgutil.walk_packages(path=mellea_pkg.__path__, prefix="mellea.")
+    available = {
+        m.name for m in pkgutil.walk_packages(path=pkg.__path__, prefix=f"{root}.")
     }
-    to_scan = all_mellea & (CORE_MODULES | referenced_modules)
+    to_scan = available & (core_modules | referenced_modules)
 
     api_ref: dict[str, dict[str, Any]] = {}
     for module_name in sorted(to_scan):
@@ -202,6 +210,11 @@ def _introspect_mellea(referenced_modules: set[str]) -> dict[str, dict[str, Any]
         if symbols:
             api_ref[module_name] = symbols
     return api_ref
+
+
+def _introspect_mellea(referenced_modules: set[str]) -> dict[str, dict[str, Any]]:
+    """Walk the installed `mellea` package (see ``_introspect_package``)."""
+    return _introspect_package("mellea", CORE_MODULES, referenced_modules)
 
 
 def _extract_forbidden_param_names() -> list[str]:
@@ -465,3 +478,51 @@ def write_mellea_doc_index(
         }
         _atomic_write(out_path, json.dumps(payload, indent=2))
         return out_path
+
+
+SKILLRT_API_REF_FILENAME = "skillrt_api_ref.json"
+MELLEA_API_REF_FILENAME = "mellea_api_ref.json"
+
+
+def write_skillrt_api_ref(intermediate_dir: Path, refresh: bool = False) -> Path:
+    """Write ``skillrt_api_ref.json`` to ``intermediate_dir``.
+
+    Same shape as ``mellea_api_ref.json`` (``modules``, ``forbidden_param_names``) plus
+    the ``unsupported`` lists, so the code-writing model sees what skillrt rejects.
+    skillrt ships in this repository, so there is no cache: introspection is cheap and a
+    cache keyed by version would go stale on every local edit. ``refresh`` is accepted
+    for symmetry with ``write_mellea_api_ref``.
+    """
+    out_path = intermediate_dir / SKILLRT_API_REF_FILENAME
+    import skillrt
+    from skillrt import support
+    from skillrt.generative import DISALLOWED_PARAM_NAMES
+
+    referenced = _load_dependency_plan_targets(intermediate_dir)
+    payload = {
+        "format_version": "1.0",
+        "runtime": "skillrt",
+        "skillrt_version": skillrt.__version__,
+        "grounding_unavailable": False,
+        "modules": _introspect_package(
+            "skillrt", SKILLRT_CORE_MODULES, {m for m in referenced if m.startswith("skillrt")}
+        ),
+        "top_level_exports": sorted(skillrt.__all__),
+        "forbidden_param_names": list(DISALLOWED_PARAM_NAMES),
+        "unsupported": {
+            "session_methods": list(support.UNSUPPORTED_SESSION_METHODS),
+            "instruct_kwargs": list(support.UNSUPPORTED_INSTRUCT_KWARGS),
+            "generative_kwargs": list(support.UNSUPPORTED_GENERATIVE_KWARGS),
+        },
+        "compatibility": [],
+    }
+    _atomic_write(out_path, json.dumps(payload, indent=2))
+    return out_path
+
+
+def write_api_ref(runtime: Any, intermediate_dir: Path, refresh: bool = False) -> Path:
+    """Write the grounding API reference for ``runtime`` (a ``Runtime`` or its value)."""
+    value = getattr(runtime, "value", runtime)
+    if value == "skillrt":
+        return write_skillrt_api_ref(intermediate_dir, refresh=refresh)
+    return write_mellea_api_ref(intermediate_dir, refresh=refresh)

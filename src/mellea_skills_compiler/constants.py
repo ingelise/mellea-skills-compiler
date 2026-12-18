@@ -28,3 +28,18 @@ from __future__ import annotations
 # releases (0.7 -> 0.8 did); cap at the next minor so a fresh install does not
 # silently jump.
 MELLEA_PIN = "mellea[hooks]>=0.9.0,<0.10"
+
+# skillrt version range that compiled skills target. skillrt currently ships inside this
+# repository (``src/skillrt``); exported packages can only depend on it once it is published
+# as its own distribution. The range tracks ``skillrt.__version__`` (checked by
+# ``tests/mellea_skills_compiler/test_pin_consistency.py``).
+SKILLRT_PIN = "skillrt>=0.1.0,<0.2"
+
+
+def pin_for(runtime) -> str:
+    """Dependency requirement string for ``runtime`` (a ``Runtime`` or its value)."""
+    value = getattr(runtime, "value", runtime)
+    pins = {"mellea": MELLEA_PIN, "skillrt": SKILLRT_PIN}
+    if value not in pins:
+        raise ValueError(f"unknown runtime {value!r}; expected one of {sorted(pins)}")
+    return pins[value]

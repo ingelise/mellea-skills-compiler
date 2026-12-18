@@ -42,6 +42,13 @@ def main() -> None:
     """
 
 
+def _resolve_runtime(requested: Optional[str], pipeline_dir: str) -> Runtime:
+    """Explicit ``--runtime`` wins, then the runtime recorded at compile time, then Mellea."""
+    from mellea_skills_compiler.toolkit.file_utils import detect_package_runtime
+
+    return Runtime(requested or detect_package_runtime(Path(pipeline_dir)) or "mellea")
+
+
 @app.command(
     help="Melleafy Compile: Decompose an Agent Spec into Mellea Code",
     epilog="Compile Mellea skill specification into a Mellea pipeline. Use --backend to select compilation backend [claude, bob, pi].",
@@ -127,6 +134,14 @@ def compile(
             "pi's defaultModel is used, and with it its defaultProvider.",
         ),
     ] = None,
+    runtime: Annotated[
+        Literal["mellea", "skillrt"],
+        typer.Option(
+            "--runtime",
+            help="Runtime the compiled package targets. 'skillrt' generates code that imports "
+            "skillrt and needs no mellea install.",
+        ),
+    ] = "mellea",
 ) -> None:
     """
     Compile Mellea skill specification into a Mellea pipeline using mellea-fy Claude command.
@@ -150,6 +165,7 @@ def compile(
             skill_model=skill_model,
             backend=backend,
             provider=provider,
+            runtime=Runtime(runtime),
         )
     except Exception as e:
         LOGGER.error(str(e))
@@ -181,6 +197,14 @@ def validate(
             help="Run all fixtures (default: first only).",
         ),
     ] = False,
+    runtime: Annotated[
+        Optional[Literal["mellea", "skillrt"]],
+        typer.Option(
+            "--runtime",
+            help="Lint pack to apply. Defaults to the runtime the package was compiled for, "
+            "or 'mellea' when that is not recorded.",
+        ),
+    ] = None,
 ):
     """
     Run Step 7 structural lints and (unless --no-run) the fixture smoke-check.
@@ -193,7 +217,12 @@ def validate(
     try:
         from mellea_skills_compiler.compile import compiler
 
-        compiler.validate(Path(pipeline_dir), no_run=no_run, all_fixtures=all_fixtures)
+        compiler.validate(
+            Path(pipeline_dir),
+            no_run=no_run,
+            all_fixtures=all_fixtures,
+            runtime=Runtime(runtime) if runtime else None,
+        )
     except Exception as e:
         LOGGER.error(str(e))
         raise typer.Exit(code=1)
@@ -249,12 +278,13 @@ def run(
         ),
     ] = None,
     runtime: Annotated[
-        Literal["mellea", "skillrt"],
+        Optional[Literal["mellea", "skillrt"]],
         typer.Option(
             "--runtime",
-            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library.",
+            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library. "
+            "Defaults to the runtime the package was compiled for, or 'mellea' when that is not recorded.",
         ),
-    ] = "mellea",
+    ] = None,
     inference_engine: Annotated[
         Literal["ollama", "vllm"],
         typer.Option(
@@ -284,7 +314,7 @@ def run(
             input=input,
             guardian_model=guardian_model,
             inference_engine_type=InferenceEngineType[inference_engine],
-            runtime=Runtime(runtime),
+            runtime=_resolve_runtime(runtime, pipeline_dir),
         )
     except Exception as e:
         LOGGER.error(f"Pipeline run command failed - {str(e)}")
@@ -385,12 +415,13 @@ def certify(
         ),
     ] = None,
     runtime: Annotated[
-        Literal["mellea", "skillrt"],
+        Optional[Literal["mellea", "skillrt"]],
         typer.Option(
             "--runtime",
-            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library.",
+            help="LLM runtime the compiled skill executes on. 'skillrt' runs without the mellea library. "
+            "Defaults to the runtime the package was compiled for, or 'mellea' when that is not recorded.",
         ),
-    ] = "mellea",
+    ] = None,
     inference_engine: Annotated[
         Literal["ollama", "vllm"],
         typer.Option(
@@ -422,7 +453,7 @@ def certify(
             risk_model=risk_model,
             guardian_model=guardian_model,
             inference_engine_type=InferenceEngineType[inference_engine],
-            runtime=Runtime(runtime),
+            runtime=_resolve_runtime(runtime, pipeline_dir),
         )
         if result is not None and result.status == "failed":
             raise typer.Exit(code=1)

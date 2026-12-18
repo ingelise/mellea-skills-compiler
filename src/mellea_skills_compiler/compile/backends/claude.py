@@ -245,6 +245,7 @@ class ClaudeCodeBackend:
                 context.skill_model or model,
                 context.defaults_source,
                 context.package_dir,
+                context.runtime,
             )
 
             # Step 4: Write compile settings with deny rules
