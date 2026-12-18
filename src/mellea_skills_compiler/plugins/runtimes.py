@@ -13,8 +13,26 @@ from typing import Any, ContextManager, List
 from mellea_skills_compiler.enums import GuardianMode, Runtime
 
 
+class RuntimeNotInstalledError(ImportError):
+    """The selected runtime's library is not installed."""
+
+
 class _MelleaRuntime:
     name = Runtime.MELLEA
+
+    def __init__(self) -> None:
+        import importlib.util
+
+        try:
+            installed = importlib.util.find_spec("mellea") is not None
+        except ImportError:
+            installed = False
+        if not installed:
+            raise RuntimeNotInstalledError(
+                "The mellea runtime needs the `mellea` package, which is not installed. "
+                "Install it with `pip install 'mellea-skills-compiler[mellea]'`, or run the "
+                "skill on the runtime that ships with this tool: `--runtime skillrt`."
+            )
 
     def create_guardian(self, mode: GuardianMode, risks: List[Any], engine: Any):
         from mellea_skills_compiler.plugins.guardian import GuardianPluginFactory

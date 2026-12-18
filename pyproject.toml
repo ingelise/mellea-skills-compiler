@@ -28,9 +28,6 @@ classifiers = [
 ]
 dependencies = [
     "pyyaml>=6.0",
-    # Pin kept in sync with src/mellea_skills_compiler/constants.py::MELLEA_PIN.
-    # A regression test asserts they match (tests/mellea_skills_compiler/test_pin_consistency.py).
-    "mellea[hooks]>=0.9.0,<0.10",
     "ai-atlas-nexus[ollama]",
     "rich",
     "typer",
@@ -43,7 +40,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tests = ["pytest", "pytest-cov", "pytest-asyncio"]
+# The Mellea runtime. Optional: skillrt (src/skillrt) runs compiled skills without it.
+# Pin kept in sync with src/mellea_skills_compiler/constants.py::MELLEA_PIN.
+# A regression test asserts they match (tests/mellea_skills_compiler/test_pin_consistency.py).
+# NOTE: ai-atlas-nexus currently declares an unpinned `mellea` dependency of its own, so a plain
+# install still pulls Mellea in transitively; see docs/STEP6_OPTIONAL_MELLEA_REPORT.md.
+mellea = ["mellea[hooks]>=0.9.0,<0.10"]
+tests = ["pytest", "pytest-cov", "pytest-asyncio", "mellea-skills-compiler[mellea]"]
 secrets = ["detect-secrets @ git+https://github.com/ibm/detect-secrets.git@master#egg=detect-secrets"]
 docs = ["zensical", "mkdocstrings-python"]
 profile = ["yappi>=1.6,<2"]

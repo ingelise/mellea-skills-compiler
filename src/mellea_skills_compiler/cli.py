@@ -512,6 +512,14 @@ def export(
             help="Register Guardian in enforce mode (blocks on risk detection). Default: audit-only.",
         ),
     ] = False,
+    runtime: Annotated[
+        Optional[Literal["mellea", "skillrt"]],
+        typer.Option(
+            "--runtime",
+            help="Runtime the bundle depends on. Defaults to the runtime the package was "
+            "compiled for, or 'mellea' when that is not recorded.",
+        ),
+    ] = None,
 ):
     """
     Export a compiled Mellea skill to a deployment target (langgraph, claude-code, mcp, or pi).
@@ -532,6 +540,7 @@ def export(
             target=target,
             force=force,
             enforce=enforce,
+            runtime=runtime,
         )
         result = run_export(inv)
         LOGGER.info(

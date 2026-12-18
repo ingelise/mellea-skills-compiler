@@ -105,6 +105,7 @@ class Invocation:
     out_path: Optional[Path] = None  # derived automatically if not set
     force: bool = False
     enforce: bool = False
+    runtime: Optional[str] = None  # None: read it from the compiled package
 
 
 @dataclass
@@ -147,6 +148,7 @@ class TranslationPlan:
     deployment_guidance: str = ""
     has_policy_manifest: bool = False
     enforce: bool = False
+    runtime: str = "mellea"
 
 
 @dataclass
@@ -374,7 +376,15 @@ def stage3_translate(loaded: LoadedContext) -> TranslationPlan:
         _halt(2, f"No translator for target '{loaded.invocation.target}'")
     plan.has_policy_manifest = loaded.policy_manifest_path is not None
     plan.enforce = loaded.invocation.enforce
-    return plan
+    from mellea_skills_compiler.export.runtime_codegen import retarget_plan
+    from mellea_skills_compiler.toolkit.file_utils import detect_package_runtime
+
+    runtime = (
+        loaded.invocation.runtime
+        or detect_package_runtime(loaded.python_package_dir)
+        or "mellea"
+    )
+    return retarget_plan(plan, runtime)
 
 
 # ---------------------------------------------------------------------------
@@ -544,8 +554,9 @@ def _build_export_notes(plan: TranslationPlan, loaded: LoadedContext) -> str:
         ]
     if guardian:
         mode = "enforce" if loaded.invocation.enforce else "audit"
+        blocked_name = "BlockedError" if plan.runtime == "skillrt" else "PluginViolationError"
         mode_note = (
-            "**Mode**: enforce — risky operations will be **blocked** at runtime with a `PluginViolationError`. "
+            f"**Mode**: enforce — risky operations will be **blocked** at runtime with a `{blocked_name}`. "
             "To switch to audit-only (observe but do not block), re-export without `--enforce`."
             if loaded.invocation.enforce
             else "**Mode**: audit — Guardian observes and logs but does not block operations."
@@ -694,7 +705,7 @@ def stage5_lint(
         entry_file = entry_files.get(target)
         if entry_file and entry_file.exists():
             content = entry_file.read_text()
-            if "GuardianPluginFactory" not in content:
+            if "GuardianPluginFactory" not in content and "create_guardian" not in content:
                 failures.append(
                     f"{entry_file.name}: policy_manifest.json present but "
                     f"no Guardian plugin factory found in generated entry point"
